@@ -15,6 +15,20 @@ export type Decision = 'execute' | 'escalate' | 'refuse' | 'ask';
 
 export type SessionDecision = Decision | 'cancelled';
 
+/** Display copy. Structured ids, enums, and amounts stay outside these strings. */
+export interface BilingualText {
+  en: string;
+  'zh-CN': string;
+}
+
+export type ExceptionKind =
+  | 'duplicate_charge'
+  | 'already_refunded'
+  | 'outside_window'
+  | 'records_disagree'
+  | 'insufficient_evidence'
+  | 'unknown_order';
+
 export interface Actor {
   id: string;
   displayName: string;
@@ -33,6 +47,8 @@ export interface RoleConfig {
 
 export interface BusinessConfig {
   id: string;
+  /** Pinned on every run. Changing roles or limits requires a new version. */
+  version: string;
   displayName: string;
   summary: string;
   disclaimer: string;
@@ -78,6 +94,12 @@ export interface PolicyClause {
   title: string;
   text: string;
   tags: string[];
+  /** Display translations. The loop and audit keep `title` and `text`. */
+  locales?: {
+    title: BilingualText;
+    text: BilingualText;
+    applies: BilingualText;
+  };
 }
 
 export interface PolicyQuery {
@@ -97,10 +119,14 @@ export interface AuditEvent {
   sessionId: string;
   actor: Actor;
   kind:
+    | 'config_pinned'
     | 'session_start'
     | 'tool_call'
     | 'policy_retrieval'
+    | 'precheck'
     | 'confirmation'
+    | 'recheck'
+    | 'timeout_query'
     | 'decision'
     | 'permission_denied'
     | 'policy_required'
@@ -157,6 +183,11 @@ export interface ToolAdapter {
   readonly protocol: 'native' | 'mcp';
   listTools(): ToolDefinition[];
   call(request: ToolRequest): Promise<ToolCallRecord>;
+  /**
+   * Read a completed call for this idempotency key, if the adapter has one.
+   * A miss means the action did not land. Callers retry only after this query.
+   */
+  query?(idempotencyKey: string): ToolCallRecord | null;
 }
 
 export interface ParameterLimit {
@@ -286,10 +317,12 @@ export interface Planner {
 }
 
 export interface RunEvent {
-  type: 'agent_message' | 'tool' | 'audit';
+  type: 'agent_message' | 'tool' | 'audit' | 'trace' | 'workflow';
   text?: string;
   record?: ToolCallRecord;
   event?: AuditEvent;
+  trace?: TraceEvent;
+  workflow?: WorkflowSnapshot;
 }
 
 export interface RunResult {
@@ -303,6 +336,12 @@ export interface RunResult {
   actor: Actor;
   roleId: string;
   ruleId?: string;
+  /** Present when the run went through the workflow runner. */
+  pinned?: PinnedConfig;
+  /** Debug steps. Separate from `audit`. */
+  trace?: TraceEvent[];
+  /** Pause/resume snapshot. Separate from the transcript and the audit. */
+  workflow?: WorkflowSnapshot;
 }
 
 export interface ExpectedOutcome {
@@ -329,6 +368,10 @@ export interface EvalCase {
   ticket: Ticket;
   world: unknown;
   expected: ExpectedOutcome;
+  locales?: {
+    title: BilingualText;
+    description: BilingualText;
+  };
 }
 
 export interface DemoCase {
@@ -338,10 +381,68 @@ export interface DemoCase {
   employeeMessage: string;
   ticket: Ticket;
   world: unknown;
+  exceptionKind: ExceptionKind;
+  locales: {
+    title: BilingualText;
+    blurb: BilingualText;
+    employeeMessage: BilingualText;
+    itemSummary: BilingualText;
+  };
+}
+
+/** Debug log for one run. Not an audit record and not workflow state. */
+export interface TraceEvent {
+  id: string;
+  at: string;
+  node: string;
+  step: 'tool' | 'retrieve' | 'decide' | 'precheck' | 'confirm' | 'recheck' | 'timeout_query' | 'transition';
+  summary: string;
+  tool?: string;
+  ok?: boolean;
+  data?: Record<string, unknown>;
+}
+
+export type WorkflowStatus = 'running' | 'awaiting_confirmation' | 'completed' | 'cancelled';
+
+/** Where the state machine is paused or finished. */
+export interface WorkflowSnapshot {
+  workflowId: string;
+  workflowVersion: string;
+  node: string;
+  status: WorkflowStatus;
+  ruleId?: string;
+  decision?: SessionDecision;
+  pendingApproval?: {
+    tool: string;
+    input: Record<string, unknown>;
+    binding: string;
+    clauseIds: string[];
+  };
+}
+
+/** Versions fixed at the start of a run, in overlay order. */
+export interface PinnedConfig {
+  overlay: ['platform', 'business', 'scenario', 'run'];
+  platform: { id: string; version: string };
+  business: { id: string; version: string };
+  scenario: { id: string; version: string };
+  workflow: { id: string; version: string };
+  run: {
+    sessionId: string;
+    actorId: string;
+    roleId: string;
+    caseId: string;
+    orderId: string | null;
+  };
+  budgets: { maxSteps: number; maxToolCalls: number };
+  /** Copied from the business role. Run context selects the role; it does not raise this number. */
+  refundLimitEur: number | null;
 }
 
 export interface ScenarioPack {
   id: string;
+  /** Pinned on every run. */
+  version: string;
   businessId: string;
   title: string;
   summary: string;
@@ -353,4 +454,53 @@ export interface ScenarioPack {
   createTools: (world: unknown) => ToolDefinition[];
   evalCases: EvalCase[];
   demoCases: DemoCase[];
+  /**
+   * Explicit state machine. When omitted, the runner compiles `process`
+   * into a linear workflow of the same allowed node types.
+   */
+  workflow?: WorkflowDefinition;
+}
+
+export type WorkflowNode =
+  | {
+      id: string;
+      type: 'tool';
+      tool: string;
+      purpose: string;
+      input: InputSpec[];
+      next: string;
+      phase: string;
+    }
+  | { id: string; type: 'retrieve'; tags: string[]; next: string }
+  | { id: string; type: 'decide'; branches: Record<string, string>; fallback: string }
+  | {
+      id: string;
+      type: 'effect';
+      ruleId: string;
+      tool: string;
+      next: string;
+      phase: string;
+      /** `cleared` means precheck, approval, and recheck already ran for this tool. */
+      safety: 'none' | 'cleared';
+    }
+  | { id: string; type: 'precheck'; ruleId: string; tool: string; next: string; onFail: string }
+  | { id: string; type: 'confirm'; ruleId: string; tool: string; next: string; onReject: string }
+  | {
+      id: string;
+      type: 'recheck';
+      ruleId: string;
+      tool: string;
+      next: string;
+      onFail: string;
+      reads: Array<{ tool: string; input: InputSpec[] }>;
+    }
+  | { id: string; type: 'effects'; next: string }
+  | { id: string; type: 'final' };
+
+/** Nodes the runner is allowed to execute. A pack selects and connects them. */
+export interface WorkflowDefinition {
+  id: string;
+  version: string;
+  initial: string;
+  nodes: WorkflowNode[];
 }

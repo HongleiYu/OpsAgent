@@ -1,12 +1,15 @@
 import type { ScenarioPack } from '../../core/types';
 import { demoCases, evalCases } from './cases';
 import { orderExceptionKnowledge } from './knowledge';
+import { orderExceptionWorkflow } from './machine';
 import { orderExceptionProcess } from './process';
 import { createOrderTools } from './tools';
 
 export const orderExceptions: ScenarioPack = {
   id: 'order_exceptions',
+  version: '2026.11.30',
   businessId: 'demo.marketplace',
+  workflow: orderExceptionWorkflow,
   title: 'Order exceptions',
   summary:
     'Duplicate charges, refund windows, role limits, and missing evidence. Tools, policy text, process rules, and eval cases for this scenario live in this pack.',

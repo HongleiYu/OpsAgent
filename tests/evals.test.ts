@@ -59,6 +59,7 @@ describe('registry', () => {
     };
     const echoPack: ScenarioPack = {
       id: 'ping',
+      version: 'test',
       businessId: 'demo.other',
       title: 'Ping',
       summary: 'A second pack used to prove the loader.',

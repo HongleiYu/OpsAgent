@@ -70,6 +70,16 @@ export function createNativeToolAdapter(tools: ToolDefinition[]): ToolAdapter {
     listTools() {
       return [...tools];
     },
+    query(idempotencyKey: string): ToolCallRecord | null {
+      const cached = cache.get(idempotencyKey);
+      if (!cached?.ok) return null;
+      return {
+        ...cached,
+        elapsedMs: 0,
+        output: markReplayed(cached.output),
+        confirmation: 'not_required',
+      };
+    },
     async call(request: ToolRequest): Promise<ToolCallRecord> {
       const cached = cache.get(request.idempotencyKey);
       if (cached) {

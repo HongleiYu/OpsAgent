@@ -1,43 +1,8 @@
-import { getPath, renderTemplate, resolveInput } from './path';
-import { evaluatePredicate, evaluateWhen, type EvalContext } from './predicates';
+import { renderTemplate, resolveInput } from './path';
+import { buildEffect, renderDecision, selectRule, templateContext } from './rules';
 import type { Planner, PlannerView, PolicyClause, ProcessDefinition, SessionDecision } from './types';
 
-function toolOutputs(view: PlannerView): EvalContext['tools'] {
-  const tools: EvalContext['tools'] = {};
-  for (const call of view.calls) {
-    tools[call.tool] = { output: call.output, ok: call.ok };
-  }
-  return tools;
-}
-
-export function templateContext(
-  view: PlannerView,
-  citations: PolicyClause[],
-  decision?: string,
-): Record<string, unknown> {
-  return {
-    ticket: view.ticket,
-    role: view.role,
-    actor: view.actor,
-    tools: toolOutputs(view),
-    citation_ids: citations.map((clause) => clause.clauseId).join(', '),
-    decision: decision ?? '',
-  };
-}
-
-function evalContext(view: PlannerView, citations: PolicyClause[]): EvalContext {
-  return {
-    ticket: view.ticket,
-    role: view.role,
-    actor: view.actor,
-    tools: toolOutputs(view),
-    citation_ids: citations.map((clause) => clause.clauseId).join(', '),
-  };
-}
-
-function selectCitations(all: PolicyClause[], tags: string[]): PolicyClause[] {
-  return all.filter((clause) => clause.tags.some((tag) => tags.includes(tag)));
-}
+export { templateContext } from './rules';
 
 function lastAttemptFailed(view: PlannerView, tool: string): boolean {
   const attempts = view.calls.filter((call) => call.tool === tool);
@@ -81,14 +46,8 @@ export function createMockPlanner(process: ProcessDefinition): Planner {
         };
       }
 
-      const signals: Record<string, boolean> = {};
-      const signalContext = evalContext(view, baseCitations);
-      for (const signal of process.signals) {
-        signals[signal.id] = evaluatePredicate(signal.when, signalContext);
-      }
-
-      const rule = process.decisions.find((candidate) => evaluateWhen(candidate.when, signals));
-      if (!rule) {
+      const selection = selectRule(process, view);
+      if (!selection.rule) {
         return final(
           'ask',
           'No process rule matched this case. I will not execute an action.',
@@ -97,13 +56,10 @@ export function createMockPlanner(process: ProcessDefinition): Planner {
         );
       }
 
-      const cited = selectCitations(baseCitations, rule.citeTags);
-      const withDecision = templateContext(view, cited, rule.decision);
+      const cited = selection.cited;
+      const rule = selection.rule;
 
       for (const effect of rule.effects) {
-        if (effect.skipIf && getPath(withDecision, effect.skipIf.path) === effect.skipIf.equals) {
-          continue;
-        }
         if (view.confirmations[effect.tool] === 'rejected') {
           return final(
             'cancelled',
@@ -123,11 +79,12 @@ export function createMockPlanner(process: ProcessDefinition): Planner {
             rule.id,
           );
         }
-        const resolved = resolveInput(effect.input, withDecision);
-        if (!resolved.ok) {
+        const built = buildEffect(effect, view, cited, rule.decision);
+        if (built.skipped) continue;
+        if (!('input' in built)) {
           return final(
             'ask',
-            `I will not call ${effect.tool} because ${resolved.missing} is missing. The evidence is incomplete.`,
+            `I will not call ${effect.tool} because ${built.missing} is missing. The evidence is incomplete.`,
             cited,
             rule.id,
           );
@@ -135,14 +92,14 @@ export function createMockPlanner(process: ProcessDefinition): Planner {
         return {
           type: 'call_tool',
           tool: effect.tool,
-          input: resolved.input,
-          purpose: renderTemplate(effect.purpose, withDecision),
-          proposalMessage: effect.proposal ? renderTemplate(effect.proposal, withDecision) : undefined,
+          input: built.input,
+          purpose: built.purpose,
+          proposalMessage: built.proposal,
           citations: cited,
         };
       }
 
-      return final(rule.decision, renderTemplate(rule.message, withDecision), cited, rule.id);
+      return final(rule.decision, renderDecision(rule, view, cited), cited, rule.id);
     },
   };
 }
