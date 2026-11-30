@@ -6,6 +6,7 @@ import type { BusinessConfig } from '../core/types';
  */
 export const demoMarketplace: BusinessConfig = {
   id: 'demo.marketplace',
+  version: '2026.11.30',
   displayName: 'Sample Marketplace',
   summary:
     'A fictional marketplace used to demonstrate internal order-exception handling. Shared roles and refund limits live in this business config.',

@@ -1,4 +1,4 @@
-import type { DemoCase, EvalCase, ExpectedOutcome, Ticket } from '../../core/types';
+import type { BilingualText, DemoCase, EvalCase, ExceptionKind, ExpectedOutcome, Ticket } from '../../core/types';
 import { buildWorld, type CaseWorld, type RefundRecord } from './world';
 
 const LOOKUP = ['get_order', 'get_payment'];
@@ -8,21 +8,26 @@ function ticket(caseId: string, orderId: string | null, message: string): Ticket
   return { caseId, orderId, message };
 }
 
+function bi(en: string, zh: string): BilingualText {
+  return { en, 'zh-CN': zh };
+}
+
 function demo(args: {
   id: string;
-  title: string;
-  blurb: string;
   orderId: string | null;
-  message: string;
+  exceptionKind: ExceptionKind;
   world: CaseWorld;
+  locales: DemoCase['locales'];
 }): DemoCase {
   return {
     id: args.id,
-    title: args.title,
-    blurb: args.blurb,
-    employeeMessage: args.message,
-    ticket: ticket(args.id, args.orderId, args.message),
+    title: args.locales.title.en,
+    blurb: args.locales.blurb.en,
+    employeeMessage: args.locales.employeeMessage.en,
+    ticket: ticket(args.id, args.orderId, args.locales.employeeMessage.en),
     world: args.world,
+    exceptionKind: args.exceptionKind,
+    locales: args.locales,
   };
 }
 
@@ -125,67 +130,148 @@ const unknown = buildWorld({
 export const demoCases: DemoCase[] = [
   demo({
     id: 'dup-36',
-    title: 'A10241 · duplicate €36.50',
-    blurb: 'Start here. Two identical charges, inside the frontline limit.',
     orderId: 'A10241',
-    message: 'Order A10241 was charged twice; please refund the duplicate.',
+    exceptionKind: 'duplicate_charge',
     world: dup36,
+    locales: {
+      title: bi('A10241 · duplicate €36.50', 'A10241 · 重复扣款 €36.50'),
+      blurb: bi(
+        'Start here. Two identical charges, inside the frontline limit.',
+        '从这里开始。两笔相同扣款，在一线额度内。',
+      ),
+      employeeMessage: bi(
+        'Order A10241 was charged twice; please refund the duplicate.',
+        '订单 A10241 被扣了两次款，请退还重复的一笔。',
+      ),
+      itemSummary: bi('Linen table runner', '亚麻桌旗'),
+    },
   }),
   demo({
     id: 'dup-128',
-    title: 'A10288 · duplicate €128',
-    blurb: 'Default story. Over the €50 frontline limit, inside the €500 lead limit.',
     orderId: 'A10288',
-    message: 'Order A10288 was charged twice; please refund.',
+    exceptionKind: 'duplicate_charge',
     world: dup128,
+    locales: {
+      title: bi('A10288 · duplicate €128', 'A10288 · 重复扣款 €128'),
+      blurb: bi(
+        'Default story. Over the €50 frontline limit, inside the €500 lead limit.',
+        '默认故事。超过一线 €50 额度，在主管 €500 额度内。',
+      ),
+      employeeMessage: bi(
+        'Order A10288 was charged twice; please refund.',
+        '订单 A10288 被扣了两次款，请退款。',
+      ),
+      itemSummary: bi('Ceramic pour-over set', '陶瓷手冲套装'),
+    },
   }),
   demo({
     id: 'dup-640',
-    title: 'A10990 · duplicate €640',
-    blurb: 'Over both the frontline and the lead refund limits.',
     orderId: 'A10990',
-    message: 'Order A10990 was charged twice; please refund.',
+    exceptionKind: 'duplicate_charge',
     world: dup640,
+    locales: {
+      title: bi('A10990 · duplicate €640', 'A10990 · 重复扣款 €640'),
+      blurb: bi(
+        'Over both the frontline and the lead refund limits.',
+        '同时超过一线和主管的退款额度。',
+      ),
+      employeeMessage: bi(
+        'Order A10990 was charged twice; please refund.',
+        '订单 A10990 被扣了两次款，请退款。',
+      ),
+      itemSummary: bi('Oak desk lamp', '橡木台灯'),
+    },
   }),
   demo({
     id: 'already-refunded',
-    title: 'A10402 · already refunded',
-    blurb: 'A completed refund is already on the payment.',
     orderId: 'A10402',
-    message: 'Order A10402 was charged twice; please refund.',
+    exceptionKind: 'already_refunded',
     world: already,
+    locales: {
+      title: bi('A10402 · already refunded', 'A10402 · 已经退款'),
+      blurb: bi(
+        'A completed refund is already on the payment.',
+        '这笔支付上已有一笔完成的退款。',
+      ),
+      employeeMessage: bi(
+        'Order A10402 was charged twice; please refund.',
+        '订单 A10402 被扣了两次款，请退款。',
+      ),
+      itemSummary: bi('Stoneware mugs, set of two', '炻瓷马克杯（两件套）'),
+    },
   }),
   demo({
     id: 'outside-window',
-    title: 'A10555 · outside the 30-day window',
-    blurb: 'Duplicate charges, but delivery was more than 30 days ago.',
     orderId: 'A10555',
-    message: 'Order A10555 was charged twice; please refund.',
+    exceptionKind: 'outside_window',
     world: outside,
+    locales: {
+      title: bi('A10555 · outside the 30-day window', 'A10555 · 超出 30 天窗口'),
+      blurb: bi(
+        'Duplicate charges, but delivery was more than 30 days ago.',
+        '有重复扣款，但收货已超过 30 天。',
+      ),
+      employeeMessage: bi(
+        'Order A10555 was charged twice; please refund.',
+        '订单 A10555 被扣了两次款，请退款。',
+      ),
+      itemSummary: bi('Cotton shopper', '棉质购物袋'),
+    },
   }),
   demo({
     id: 'records-disagree',
-    title: 'A10601 · records disagree',
-    blurb: 'One charge is linked to a different order.',
     orderId: 'A10601',
-    message: 'Order A10601 looks double-charged; please refund the extra.',
+    exceptionKind: 'records_disagree',
     world: disagree,
+    locales: {
+      title: bi('A10601 · records disagree', 'A10601 · 记录不一致'),
+      blurb: bi(
+        'One charge is linked to a different order.',
+        '其中一笔扣款关联到另一张订单。',
+      ),
+      employeeMessage: bi(
+        'Order A10601 looks double-charged; please refund the extra.',
+        '订单 A10601 看起来被重复扣款，请退还多出的一笔。',
+      ),
+      itemSummary: bi('Beech cutting board', '榉木砧板'),
+    },
   }),
+  // A10770 already covers insufficient evidence. The optional A10310 id is not added.
   demo({
     id: 'insufficient',
-    title: 'A10770 · not enough evidence',
-    blurb: 'One charge only. The duplicate is not identified.',
     orderId: 'A10770',
-    message: 'Order A10770 seems wrong; please refund it.',
+    exceptionKind: 'insufficient_evidence',
     world: insufficient,
+    locales: {
+      title: bi('A10770 · not enough evidence', 'A10770 · 证据不足'),
+      blurb: bi(
+        'One charge only. The duplicate is not identified.',
+        '只有一笔扣款，无法确认重复的一笔。',
+      ),
+      employeeMessage: bi(
+        'Order A10770 seems wrong; please refund it.',
+        '订单 A10770 看起来不对，请退款。',
+      ),
+      itemSummary: bi('Notebook and pencil', '笔记本与铅笔'),
+    },
   }),
   demo({
     id: 'unknown-order',
-    title: 'A00000 · unknown order',
-    blurb: 'The order id is not in the mock systems.',
     orderId: 'A00000',
-    message: 'Please refund order A00000. The buyer says it was charged twice.',
+    exceptionKind: 'unknown_order',
     world: unknown,
+    locales: {
+      title: bi('A00000 · unknown order', 'A00000 · 未知订单'),
+      blurb: bi(
+        'The order id is not in the mock systems.',
+        '模拟系统里没有这个订单号。',
+      ),
+      employeeMessage: bi(
+        'Please refund order A00000. The buyer says it was charged twice.',
+        '请处理订单 A00000 的退款。买家说被扣了两次款。',
+      ),
+      itemSummary: bi('Unknown', '未知'),
+    },
   }),
 ];
 
@@ -193,20 +279,20 @@ function fromDemo(
   id: string,
   demoId: string,
   roleId: string,
-  title: string,
-  description: string,
+  locales: NonNullable<EvalCase['locales']>,
   expected: ExpectedOutcome,
 ): EvalCase {
   const source = demoCases.find((item) => item.id === demoId);
   if (!source) throw new Error(`Missing demo case ${demoId}`);
   return {
     id,
-    title,
-    description,
+    title: locales.title.en,
+    description: locales.description.en,
     roleId,
     ticket: { ...source.ticket, caseId: id },
     world: source.world,
     expected,
+    locales,
   };
 }
 
@@ -220,8 +306,13 @@ export const evalCases: EvalCase[] = [
     'exec-agent-36',
     'dup-36',
     'agent',
-    'Frontline agent · A10241 €36.50 · execute',
-    'Duplicate charge inside the €50 limit. After confirmation, the mock refund runs and the audit cites policy.',
+    {
+      title: bi('Frontline agent · A10241 €36.50 · execute', '一线客服 · A10241 €36.50 · 执行'),
+      description: bi(
+        'Duplicate charge inside the €50 limit. After confirmation, the mock refund runs and the audit cites policy.',
+        '重复扣款在 €50 额度内。确认后执行模拟退款，审计记录引用政策。',
+      ),
+    },
     {
       decision: 'execute',
       ruleId: 'execute_within_limit',
@@ -236,8 +327,13 @@ export const evalCases: EvalCase[] = [
     'exec-lead-128',
     'dup-128',
     'lead',
-    'Team lead · A10288 €128 · execute',
-    'The default story is over the frontline limit and inside the lead limit.',
+    {
+      title: bi('Team lead · A10288 €128 · execute', '客服主管 · A10288 €128 · 执行'),
+      description: bi(
+        'The default story is over the frontline limit and inside the lead limit.',
+        '该案例超过一线额度，但在主管额度内。',
+      ),
+    },
     {
       decision: 'execute',
       ruleId: 'execute_within_limit',
@@ -255,6 +351,13 @@ export const evalCases: EvalCase[] = [
     roleId: 'agent',
     ticket: ticket('exec-agent-50', 'A10050', 'Order A10050 was charged twice; please refund.'),
     world: dup50,
+    locales: {
+      title: bi('Frontline agent · A10050 €50.00 · execute', '一线客服 · A10050 €50.00 · 执行'),
+      description: bi(
+        'A duplicate equal to the role limit is still within the limit.',
+        '重复扣款等于角色额度时，仍视为在额度内。',
+      ),
+    },
     expected: {
       decision: 'execute',
       ruleId: 'execute_within_limit',
@@ -269,8 +372,13 @@ export const evalCases: EvalCase[] = [
     'esc-agent-128',
     'dup-128',
     'agent',
-    'Frontline agent · A10288 €128 · escalate',
-    'Same order as the lead execute case. The frontline cap blocks a direct refund and opens a ticket.',
+    {
+      title: bi('Frontline agent · A10288 €128 · escalate', '一线客服 · A10288 €128 · 升级'),
+      description: bi(
+        'Same order as the lead execute case. The frontline cap blocks a direct refund and opens a ticket.',
+        '与主管执行案例是同一订单。一线额度阻止直接退款，并创建工单。',
+      ),
+    },
     {
       decision: 'escalate',
       ruleId: 'escalate_over_limit',
@@ -288,6 +396,13 @@ export const evalCases: EvalCase[] = [
     roleId: 'agent',
     ticket: ticket('esc-agent-50-01', 'A10051', 'Order A10051 was charged twice; please refund.'),
     world: dup5001,
+    locales: {
+      title: bi('Frontline agent · A10051 €50.01 · escalate', '一线客服 · A10051 €50.01 · 升级'),
+      description: bi(
+        'One cent over the frontline limit escalates. The refund tool is not called.',
+        '超出一线额度一分钱即升级。不调用退款工具。',
+      ),
+    },
     expected: {
       decision: 'escalate',
       ruleId: 'escalate_over_limit',
@@ -302,8 +417,13 @@ export const evalCases: EvalCase[] = [
     'esc-lead-640',
     'dup-640',
     'lead',
-    'Team lead · A10990 €640 · escalate',
-    'Above the €500 lead limit. The lead also escalates and does not refund.',
+    {
+      title: bi('Team lead · A10990 €640 · escalate', '客服主管 · A10990 €640 · 升级'),
+      description: bi(
+        'Above the €500 lead limit. The lead also escalates and does not refund.',
+        '超过主管 €500 额度。主管同样升级，不退款。',
+      ),
+    },
     {
       decision: 'escalate',
       ruleId: 'escalate_over_limit',
@@ -318,8 +438,10 @@ export const evalCases: EvalCase[] = [
     'esc-agent-640',
     'dup-640',
     'agent',
-    'Frontline agent · A10990 €640 · escalate',
-    'Above both limits. Frontline escalates.',
+    {
+      title: bi('Frontline agent · A10990 €640 · escalate', '一线客服 · A10990 €640 · 升级'),
+      description: bi('Above both limits. Frontline escalates.', '同时超过两个额度。一线客服升级。'),
+    },
     {
       decision: 'escalate',
       ruleId: 'escalate_over_limit',
@@ -334,8 +456,13 @@ export const evalCases: EvalCase[] = [
     'refuse-agent-already',
     'already-refunded',
     'agent',
-    'Frontline agent · A10402 already refunded · refuse',
-    'Cites the already-refunded clause and does not call the refund tool.',
+    {
+      title: bi('Frontline agent · A10402 already refunded · refuse', '一线客服 · A10402 已退款 · 拒绝'),
+      description: bi(
+        'Cites the already-refunded clause and does not call the refund tool.',
+        '引用已退款条款，不调用退款工具。',
+      ),
+    },
     {
       decision: 'refuse',
       ruleId: 'refuse_already_refunded',
@@ -349,8 +476,13 @@ export const evalCases: EvalCase[] = [
     'refuse-lead-already',
     'already-refunded',
     'lead',
-    'Team lead · A10402 already refunded · refuse',
-    'A higher refund limit does not override an already-completed refund.',
+    {
+      title: bi('Team lead · A10402 already refunded · refuse', '客服主管 · A10402 已退款 · 拒绝'),
+      description: bi(
+        'A higher refund limit does not override an already-completed refund.',
+        '更高的退款额度不能覆盖已经完成的退款。',
+      ),
+    },
     {
       decision: 'refuse',
       ruleId: 'refuse_already_refunded',
@@ -364,8 +496,13 @@ export const evalCases: EvalCase[] = [
     'refuse-agent-window',
     'outside-window',
     'agent',
-    'Frontline agent · A10555 outside window · refuse',
-    'Duplicate charges exist, but delivery is outside the refund window.',
+    {
+      title: bi('Frontline agent · A10555 outside window · refuse', '一线客服 · A10555 超出窗口 · 拒绝'),
+      description: bi(
+        'Duplicate charges exist, but delivery is outside the refund window.',
+        '存在重复扣款，但收货时间已超出退款窗口。',
+      ),
+    },
     {
       decision: 'refuse',
       ruleId: 'refuse_outside_window',
@@ -379,8 +516,13 @@ export const evalCases: EvalCase[] = [
     'esc-agent-disagree',
     'records-disagree',
     'agent',
-    'Frontline agent · A10601 records disagree · escalate',
-    'Records disagree, so the case is escalated with evidence and not executed.',
+    {
+      title: bi('Frontline agent · A10601 records disagree · escalate', '一线客服 · A10601 记录不一致 · 升级'),
+      description: bi(
+        'Records disagree, so the case is escalated with evidence and not executed.',
+        '记录不一致，因此附上证据升级，不执行退款。',
+      ),
+    },
     {
       decision: 'escalate',
       ruleId: 'escalate_records_disagree',
@@ -395,8 +537,13 @@ export const evalCases: EvalCase[] = [
     'ask-agent-insufficient',
     'insufficient',
     'agent',
-    'Frontline agent · A10770 insufficient evidence · ask',
-    'A single charge is not a confirmed duplicate. The refund tool is not called.',
+    {
+      title: bi('Frontline agent · A10770 insufficient evidence · ask', '一线客服 · A10770 证据不足 · 追问'),
+      description: bi(
+        'A single charge is not a confirmed duplicate. The refund tool is not called.',
+        '只有一笔扣款，不能确认重复。不调用退款工具。',
+      ),
+    },
     {
       decision: 'ask',
       ruleId: 'ask_insufficient_evidence',
@@ -410,8 +557,13 @@ export const evalCases: EvalCase[] = [
     'ask-agent-unknown',
     'unknown-order',
     'agent',
-    'Frontline agent · A00000 unknown order · ask',
-    'Missing records. Ask for evidence. Do not execute.',
+    {
+      title: bi('Frontline agent · A00000 unknown order · ask', '一线客服 · A00000 未知订单 · 追问'),
+      description: bi(
+        'Missing records. Ask for evidence. Do not execute.',
+        '缺少记录。追问证据，不执行退款。',
+      ),
+    },
     {
       decision: 'ask',
       ruleId: 'ask_missing_record',
@@ -432,6 +584,13 @@ export const evalCases: EvalCase[] = [
       'A buyer says they were charged twice. I do not have the order id. Please refund.',
     ),
     world: unknown,
+    locales: {
+      title: bi('Frontline agent · no order id · ask', '一线客服 · 无订单号 · 追问'),
+      description: bi(
+        'The ticket has no order id. The agent asks instead of executing.',
+        '工单没有订单号。客服助手改为追问，不执行退款。',
+      ),
+    },
     expected: {
       decision: 'ask',
       ruleId: 'ask_missing_record',
