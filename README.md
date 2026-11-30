@@ -8,7 +8,7 @@ It is not a consumer shopping bot and not an ERP. This repository is a public de
 
 After this is on `main` and GitHub Pages has deployed:
 
-**https://hongleiyu.github.io/OpsAgent/**
+**https://rico-yu.github.io/OpsAgent/**
 
 The page runs in the browser. There is no backend. The planner is deterministic, so the same case and the same role always produce the same result. The page does not ask for a model credential.
 
@@ -89,7 +89,7 @@ There is no SAP or ERP skin, no advertising, and no real customer data.
 
 ## Pages
 
-`.github/workflows/pages.yml` builds the static site and deploys it with GitHub Pages. The Pages source for this repository is **GitHub Actions**. The site is served at `https://hongleiyu.github.io/OpsAgent/`.
+`.github/workflows/pages.yml` builds the static site and deploys it with GitHub Pages. The Pages source for this repository is **GitHub Actions**. The site is served at `https://rico-yu.github.io/OpsAgent/`.
 
 ## Layout
 
