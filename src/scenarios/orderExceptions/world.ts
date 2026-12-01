@@ -73,6 +73,34 @@ function charge(
   };
 }
 
+/** Adds a second matching charge so a follow-up run can treat the duplicate as confirmed. */
+export function withConfirmedDuplicate(world: CaseWorld): CaseWorld {
+  const payment = world.payments[0];
+  const first = payment?.charges[0];
+  if (!payment || !first) return world;
+  const chargeId = `ch_${payment.order_id}_2`;
+  if (payment.charges.some((charge) => charge.charge_id === chargeId && charge.linked_order_id === payment.order_id)) {
+    return world;
+  }
+  return {
+    ...world,
+    payments: [
+      {
+        ...payment,
+        charges: [
+          ...payment.charges,
+          {
+            ...first,
+            charge_id: chargeId,
+            linked_order_id: payment.order_id,
+            captured_at: new Date(Date.parse(first.captured_at) + 4 * 60 * 1000).toISOString(),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 export function buildWorld(spec: WorldSpec): CaseWorld {
   if (spec.records === 'missing') {
     return { as_of: AS_OF, orders: [], payments: [] };

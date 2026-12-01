@@ -46,15 +46,15 @@ describe('layered config', () => {
     });
     expect(pinned.overlay).toEqual(['platform', 'business', 'scenario', 'run']);
     expect(pinned.platform).toEqual({ id: PLATFORM_DEFAULTS.id, version: PLATFORM_DEFAULTS.version });
-    expect(pinned.business).toEqual({ id: 'demo.marketplace', version: '2026.11.30' });
-    expect(pinned.scenario).toEqual({ id: 'order_exceptions', version: '2026.11.30' });
-    expect(pinned.workflow).toEqual({ id: 'order_exceptions.flow', version: '2026.11.30' });
+    expect(pinned.business).toEqual({ id: 'demo.marketplace', version: '2026.12.01' });
+    expect(pinned.scenario).toEqual({ id: 'order_exceptions', version: '2026.12.01' });
+    expect(pinned.workflow).toEqual({ id: 'order_exceptions.flow', version: '2026.12.01' });
     expect(pinned.budgets).toEqual({ maxSteps: 3, maxToolCalls: 1 });
     expect(PLATFORM_DEFAULTS.budgets).toEqual({ maxSteps: 12, maxToolCalls: 8 });
     expect(pinned.refundLimitEur).toBe(50);
     expect(pinned.run).toEqual({
       sessionId: 'ses_pin',
-      actorId: 'emp.mara.chen',
+      actorId: 'emp.li.min',
       roleId: 'agent',
       caseId: 'dup-36',
       orderId: 'A10241',
@@ -69,7 +69,10 @@ describe('order-exception workflow', () => {
     for (const rule of orderExceptionProcess.decisions) {
       expect(decide.branches[rule.id]).toBeTruthy();
     }
-    expect(decide.branches.execute_within_limit).toBe('precheck_refund');
+    expect(decide.branches.execute_auto).toBe('auto_precheck');
+    expect(decide.branches.execute_confirm).toBe('precheck_refund');
+    expect(decide.branches.operate_refund).toBe('operate_precheck');
+    expect(decide.branches.refuse_already_refunded).toBe('reject_once');
     expect(decide.branches.ask_insufficient_evidence).toBe('note_ask');
   });
 
@@ -85,22 +88,20 @@ describe('order-exception workflow', () => {
       sessionId: 'ses_safety',
     });
     expect(result.decision).toBe('execute');
+    expect(result.ruleId).toBe('execute_auto');
     expect(result.pinned?.run.orderId).toBe('A10241');
     expect(result.pinned?.refundLimitEur).toBe(50);
     expect(result.workflow?.status).toBe('completed');
     expect(result.workflow?.node).toBe('final');
     expect(result.trace?.some((event) => event.step === 'decide')).toBe(true);
-    expect(result.trace?.some((event) => event.node === 'recheck_refund')).toBe(true);
+    expect(result.trace?.some((event) => event.node === 'auto_recheck')).toBe(true);
     expect(result.audit.some((event) => event.kind === 'config_pinned')).toBe(true);
     expect(result.audit.some((event) => event.kind === 'precheck' && event.data?.ok === true)).toBe(true);
     expect(result.audit.some((event) => event.kind === 'recheck' && event.data?.ok === true)).toBe(true);
-    const confirmation = result.audit.find((event) => event.kind === 'confirmation');
-    expect(confirmation?.data?.answer).toBe('approved');
-    expect(confirmation?.data?.parameters).toMatchObject({ order_id: 'A10241', amount_eur: 36.5, reason: 'duplicate_charge' });
-    expect(typeof confirmation?.data?.binding).toBe('string');
-    const policy = confirmation?.data?.policy as Array<{ clauseId: string; docId: string; version: string }>;
-    expect(policy.map((clause) => clause.clauseId).sort()).toEqual(['DUP-1', 'WIN-1']);
-    expect(policy.every((clause) => clause.version === '2026.11.30' && clause.docId.length > 0)).toBe(true);
+    expect(result.audit.some((event) => event.kind === 'confirmation')).toBe(false);
+    const refund = result.calls.find((call) => call.tool === 'issue_refund' && call.ok);
+    expect(refund?.confirmation).toBe('not_required');
+    expect(refund?.input).toMatchObject({ order_id: 'A10241', amount_eur: 24, reason: 'duplicate_charge' });
     const retrieval = result.audit.find((event) => event.kind === 'policy_retrieval');
     const decision = [...result.audit].reverse().find((event) => event.kind === 'decision');
     expect((retrieval?.citations?.length ?? 0) > (decision?.citations?.length ?? 0)).toBe(true);
@@ -111,7 +112,31 @@ describe('order-exception workflow', () => {
     expect(result.calls.filter((call) => call.tool === 'get_payment')).toHaveLength(2);
   });
 
-  it('does not refund when a re-check sees a refund that landed during approval', async () => {
+  it('binds a confirmation to the exact refund parameters', async () => {
+    const result = await runCase({
+      registry: demoRegistry,
+      businessId: DEMO_BUSINESS_ID,
+      scenarioId: DEMO_SCENARIO_ID,
+      roleId: 'agent',
+      ticket: demo('confirm-42').ticket,
+      world: demo('confirm-42').world,
+      clock: frozenClock(AS_OF),
+      sessionId: 'ses_confirm',
+    });
+    expect(result.decision).toBe('execute');
+    expect(result.ruleId).toBe('execute_confirm');
+    const confirmation = result.audit.find((event) => event.kind === 'confirmation');
+    expect(confirmation?.data?.answer).toBe('approved');
+    expect(confirmation?.data?.gate).toBe('confirm');
+    expect(confirmation?.data?.parameters).toMatchObject({ order_id: 'A10315', amount_eur: 42, reason: 'duplicate_charge' });
+    expect(typeof confirmation?.data?.binding).toBe('string');
+    const policy = confirmation?.data?.policy as Array<{ clauseId: string; docId: string; version: string }>;
+    expect(policy.map((clause) => clause.clauseId).sort()).toEqual(['DUP-1', 'WIN-1']);
+    expect(policy.every((clause) => clause.version === '2026.12.01' && clause.docId.length > 0)).toBe(true);
+    expect(result.trace?.some((event) => event.node === 'recheck_refund')).toBe(true);
+  });
+
+  it('does not refund when a re-check sees a refund that landed after the plan was bound', async () => {
     let paymentCalls = 0;
     const tools = createOrderTools(demo('dup-36').world).map((tool) => {
       if (tool.name !== 'get_payment') return tool;

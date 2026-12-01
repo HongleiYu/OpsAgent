@@ -10,21 +10,21 @@ After this is on `main` and GitHub Pages has deployed:
 
 **https://rico-yu.github.io/OpsAgent/**
 
-The page runs in the browser. There is no backend. The planner is deterministic, so the same case and the same role always produce the same result. The page does not ask for a model credential.
+The page runs in the browser. There is no backend. The planner is deterministic, so the same task and the same login always produce the same result. The page does not ask for a model credential.
 
-The public site has three pages: **Demo**, **Architecture**, and **Evaluation**. The address uses a hash (`#/demo`, `#/architecture`, `#/evaluation`) so a refresh stays on GitHub Pages. The header switches **EN | 中文**. That choice is stored in the browser. Demo is the landing page.
+The public site has three sections: **Demo**, **Architecture**, and **Evaluation**. The address uses a hash (`#/demo`, `#/architecture`, `#/evaluation`) so a refresh stays on GitHub Pages. The header switches **EN | 中文** and the signed-in employee. That language choice is stored in the browser. Demo is the landing page. Leaving Demo hides the task list and any open task without clearing them.
 
 ### Two-minute path
 
-The step bar under the scene toolbar jumps the case and the role:
+Demo opens on **My tasks** for **李敏 · Frontline**. Filter by status, then open a task. The dialog keeps the customer on the left and Ops Bot or the named operator on the right. The processing panel is on the right.
 
-1. **Execute.** Frontline agent, **A10241 · duplicate €36.50**. Approve the mock refund. The audit cites the duplicate-charge clause.
-2. **Escalate.** Frontline agent, **A10288 · duplicate €128**. €128 is over the €50 limit, so the agent opens a supervisor ticket and does not refund.
-3. **Team lead.** Same **A10288**, team lead (€500). Approve the mock refund. The order did not change; the role limit did.
-4. **Refuse.** **A10402 · already refunded**. The agent cites that clause and does not call the refund tool. **A10555** is the other refusal: the duplicate is real, but delivery is outside the 30-day window. **A10770** is the insufficient-evidence case (there is no A10310).
-5. **Audit and eval.** Open the audit for this run, then open Evaluation and re-run the suite.
+1. **A10241 · €24.** Inside the €30 auto-execute band. Ops Bot completes it. Outcome: completed automatically.
+2. **A10315 · €42.** Above €30 and within the €50 confirmation band. Confirm the bound plan. You cannot edit the amount, reason, or idempotency key. Outcome: completed after confirmation.
+3. **A10288 · €128.** Over €50, so it is escalated. 李敏 cannot act. Switch the login to **王磊 · Lead** and choose **Execute refund** (not Confirm). The lead operate limit is €500. Outcome: completed by operator.
+4. **A10402.** Already refunded. Ops Bot recommends rejection and does not close the ticket. 李敏 rejects it. Outcome: rejected.
+5. **A10770.** One charge, so Ops Bot asks the customer. Use the supplement shortcut. The bot then auto-completes. No operator confirmation.
 
-Other cases on the page: an amount over the lead limit, records that disagree, a charge with no duplicate, and an unknown order id. Those ask or escalate, and they do not refund.
+Older fixtures such as **A10555** stay in the test suite. They are not primary tasks on the workbench.
 
 ## Run it locally
 
@@ -53,7 +53,7 @@ The order-exception scenario is an explicit TypeScript state machine: look up th
 
 The agent loop, permission checks, confirmation gate, and audit log are the **core**. They do not know which company or which scenario they are running. Two configuration layers sit on top:
 
-1. **Business config** — the company, its roles, and numeric limits. V1 ships `demo.marketplace`: frontline agent `refund_limit_eur: 50`, team lead `refund_limit_eur: 500`.
+1. **Business config** — the company, its roles, and numeric limits. V1 ships `demo.marketplace`: frontline auto-execute €30, frontline confirm €50, lead operate €500.
 2. **Scenario pack** — tools, policy documents, the process rules, and the eval cases. V1 ships `order_exceptions`.
 
 To change the scenario later, add a scenario pack. To change the business, add a business config and attach packs. Do not rewrite the loop, the permission model, or the audit model. The loader already accepts more than one of each. V1 only fills one business and one scenario. `npm test` registers a second pack and runs it through the same loop.
@@ -63,8 +63,11 @@ business:
   id: demo.marketplace
   roles:
     agent:
+      refund_auto_execute_eur: 30
+      refund_confirm_eur: 50
       refund_limit_eur: 50
     lead:
+      refund_operate_eur: 500
       refund_limit_eur: 500
 scenarios:
   - id: order_exceptions
@@ -74,10 +77,12 @@ scenarios:
 
 The process table lives in the pack. First match wins:
 
-- Duplicate charge confirmed, and the amount is within the role limit → refund, after confirmation
-- Duplicate charge over the role limit → escalate, with a ticket that carries the evidence
-- Already refunded, or delivery outside the 30-day window → refuse, and do not call `issue_refund`
-- Missing records, disagreeing records, or no confirmed duplicate → ask or escalate, and do not execute
+- Duplicate charge confirmed, amount at or below the auto-execute band, every rule matched → refund, with no human confirmation
+- Duplicate charge above auto-execute and within the confirmation band → bind the amount, reason, and idempotency key, then wait for confirmation
+- Duplicate charge over the role limit → escalate, with a ticket that carries the evidence. The lead executes; that is not a confirmation
+- Already refunded → recommend rejection and wait for the operator. The assistant does not close the ticket
+- Delivery outside the 30-day window → refuse, and do not call `issue_refund`
+- Missing records, disagreeing records, or no confirmed duplicate → ask or escalate, and do not execute. A later supplement can start a new run
 
 An amount equal to the limit is allowed. One cent over it escalates. The permission check also blocks `issue_refund` above the role limit if a planner asks anyway. A refund is not attempted until policy clauses have been retrieved.
 
@@ -87,7 +92,7 @@ The public site uses the mock planner only (`Planner` in `src/core/planner.ts`).
 
 ## Eval suite
 
-Gold cases cover execute, escalate, refuse, and ask, including the role-limit boundary and the A10288 role switch. `npm test` runs them. **Re-run evals** on the Evaluation page runs the same checks in the browser.
+Gold cases cover auto-execute, confirmation, operator execution, escalation, rejection, and ask, including the €30 / €50 / €500 boundaries and the A10288 login switch. `npm test` runs them. The Evaluation page explains the standards, the synthetic splits, and the iteration loop, and shows one confirmation example. **Re-run synthetic checks** runs the same gold split in the browser.
 
 ## What is not in V1
 

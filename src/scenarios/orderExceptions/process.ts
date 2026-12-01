@@ -73,6 +73,24 @@ export const orderExceptionProcess: ProcessDefinition = {
         limitField: 'refund_limit_eur',
       },
     },
+    {
+      id: 'within_auto_execute',
+      description: 'The duplicate amount is within the role auto-execute band.',
+      when: {
+        op: 'within_role_limit',
+        amountPath: 'tools.get_payment.output.duplicate.amount_eur',
+        limitField: 'refund_auto_execute_eur',
+      },
+    },
+    {
+      id: 'within_confirm',
+      description: 'The duplicate amount is within the role confirmation band.',
+      when: {
+        op: 'within_role_limit',
+        amountPath: 'tools.get_payment.output.duplicate.amount_eur',
+        limitField: 'refund_confirm_eur',
+      },
+    },
   ],
   decisions: [
     {
@@ -115,8 +133,14 @@ export const orderExceptionProcess: ProcessDefinition = {
       decision: 'refuse',
       citeTags: ['already_refunded'],
       message:
-        'Refused order {{ticket.orderId}}. A completed refund already exists ({{tools.get_payment.output.refund_ids}}). Cited {{citation_ids}}. The refund tool was not called.',
-      effects: [note('Refuse: order {{ticket.orderId}} already refunded ({{tools.get_payment.output.refund_ids}}). Cited {{citation_ids}}. No refund issued.')],
+        'Refused order {{ticket.orderId}}. A completed refund already exists ({{tools.get_payment.output.refund_ids}}). Cited {{citation_ids}}. The refund tool was not called. The operator closed the case; the assistant did not.',
+      effects: [
+        {
+          ...note('Refuse: order {{ticket.orderId}} already refunded ({{tools.get_payment.output.refund_ids}}). Cited {{citation_ids}}. No refund issued.'),
+          proposal:
+            'Order {{ticket.orderId}} already has completed refund {{tools.get_payment.output.refund_ids}}. Cited {{citation_ids}}. Recommend rejection. The assistant will not close this ticket until you reject it. The refund tool will not be called.',
+        },
+      ],
     },
     {
       id: 'refuse_outside_window',
@@ -163,24 +187,23 @@ export const orderExceptionProcess: ProcessDefinition = {
       ],
     },
     {
-      id: 'execute_within_limit',
+      id: 'execute_auto',
       when: {
         op: 'all',
         of: [
           { op: 'signal', id: 'duplicate_charge_confirmed' },
+          { op: 'signal', id: 'within_auto_execute' },
           { op: 'not', of: { op: 'signal', id: 'amount_over_role_limit' } },
         ],
       },
       decision: 'execute',
       citeTags: ['duplicate_charge', 'refund_window'],
       message:
-        'Refund issued for order {{ticket.orderId}}: €{{tools.issue_refund.output.amount_text}} on duplicate charge {{tools.issue_refund.output.charge_id}} ({{tools.issue_refund.output.refund_id}}). Cited {{citation_ids}}. This is a mock refund recorded in the session audit.',
+        'Refund issued automatically for order {{ticket.orderId}}: €{{tools.issue_refund.output.amount_text}} on duplicate charge {{tools.issue_refund.output.charge_id}} ({{tools.issue_refund.output.refund_id}}). The amount is within the auto-execute band. No human confirmation was requested. Cited {{citation_ids}}. This is a mock refund recorded in the session audit.',
       effects: [
         {
           tool: 'issue_refund',
-          purpose: 'Preparing a mock refund for the duplicate charge.',
-          proposal:
-            'Duplicate charge confirmed on order {{ticket.orderId}}: €{{tools.get_payment.output.duplicate_amount_text}} (charge {{tools.get_payment.output.duplicate.charge_id}}). This is within the €{{role.limits.refund_limit_eur}} limit for {{role.title}}. Cited {{citation_ids}}. Approve to issue the mock refund. Nothing is sent to a real payment system.',
+          purpose: 'Issuing the mock refund directly. The amount is within the auto-execute band and every rule matches.',
           input: [
             { field: 'order_id', from: 'ticket.orderId' },
             { field: 'amount_eur', from: 'tools.get_payment.output.duplicate.amount_eur' },
@@ -188,7 +211,69 @@ export const orderExceptionProcess: ProcessDefinition = {
             { field: 'reason', value: 'duplicate_charge' },
           ],
         },
-        note('Execute: mock refund {{tools.issue_refund.output.refund_id}} for €{{tools.issue_refund.output.amount_text}} on {{ticket.orderId}}. Cited {{citation_ids}}.'),
+        note('Auto-execute: mock refund {{tools.issue_refund.output.refund_id}} for €{{tools.issue_refund.output.amount_text}} on {{ticket.orderId}}. No human confirmation. Cited {{citation_ids}}.'),
+      ],
+    },
+    {
+      id: 'execute_confirm',
+      when: {
+        op: 'all',
+        of: [
+          { op: 'signal', id: 'duplicate_charge_confirmed' },
+          { op: 'signal', id: 'within_confirm' },
+          { op: 'not', of: { op: 'signal', id: 'within_auto_execute' } },
+          { op: 'not', of: { op: 'signal', id: 'amount_over_role_limit' } },
+        ],
+      },
+      decision: 'execute',
+      citeTags: ['duplicate_charge', 'refund_window'],
+      message:
+        'Refund issued for order {{ticket.orderId}} after confirmation: €{{tools.issue_refund.output.amount_text}} on duplicate charge {{tools.issue_refund.output.charge_id}} ({{tools.issue_refund.output.refund_id}}). The plan was bound before approval. Cited {{citation_ids}}. This is a mock refund recorded in the session audit.',
+      effects: [
+        {
+          tool: 'issue_refund',
+          purpose: 'Preparing a bound mock refund for confirmation.',
+          proposal:
+            'Bound plan for order {{ticket.orderId}}: refund €{{tools.get_payment.output.duplicate_amount_text}} on charge {{tools.get_payment.output.duplicate.charge_id}}, reason duplicate_charge. The amount is above the auto-execute band and within the €{{role.limits.refund_confirm_eur}} confirmation band for {{role.title}}. Parameters are locked. Cited {{citation_ids}}. Confirm to issue the mock refund. You cannot edit the amount, reason, or key. Nothing is sent to a real payment system.',
+          input: [
+            { field: 'order_id', from: 'ticket.orderId' },
+            { field: 'amount_eur', from: 'tools.get_payment.output.duplicate.amount_eur' },
+            { field: 'charge_id', from: 'tools.get_payment.output.duplicate.charge_id' },
+            { field: 'reason', value: 'duplicate_charge' },
+          ],
+        },
+        note('Confirm-then-execute: mock refund {{tools.issue_refund.output.refund_id}} for €{{tools.issue_refund.output.amount_text}} on {{ticket.orderId}}. Cited {{citation_ids}}.'),
+      ],
+    },
+    {
+      id: 'operate_refund',
+      when: {
+        op: 'all',
+        of: [
+          { op: 'signal', id: 'duplicate_charge_confirmed' },
+          { op: 'not', of: { op: 'signal', id: 'within_auto_execute' } },
+          { op: 'not', of: { op: 'signal', id: 'within_confirm' } },
+          { op: 'not', of: { op: 'signal', id: 'amount_over_role_limit' } },
+        ],
+      },
+      decision: 'execute',
+      citeTags: ['duplicate_charge', 'refund_window', 'role_limit'],
+      message:
+        'Refund executed by the operator for order {{ticket.orderId}}: €{{tools.issue_refund.output.amount_text}} on duplicate charge {{tools.issue_refund.output.charge_id}} ({{tools.issue_refund.output.refund_id}}). This was an operator action, not a confirmation of an assistant-issued plan. Cited {{citation_ids}}. This is a mock refund recorded in the session audit.',
+      effects: [
+        {
+          tool: 'issue_refund',
+          purpose: 'Waiting for the operator to execute the suggested mock refund.',
+          proposal:
+            'Suggested refund for order {{ticket.orderId}}: €{{tools.get_payment.output.duplicate_amount_text}} on charge {{tools.get_payment.output.duplicate.charge_id}}, reason duplicate_charge. A person has to execute this refund. It is not a confirmation of a plan the assistant will issue. Cited {{citation_ids}}. Nothing is sent to a real payment system.',
+          input: [
+            { field: 'order_id', from: 'ticket.orderId' },
+            { field: 'amount_eur', from: 'tools.get_payment.output.duplicate.amount_eur' },
+            { field: 'charge_id', from: 'tools.get_payment.output.duplicate.charge_id' },
+            { field: 'reason', value: 'duplicate_charge' },
+          ],
+        },
+        note('Operator execute: mock refund {{tools.issue_refund.output.refund_id}} for €{{tools.issue_refund.output.amount_text}} on {{ticket.orderId}}. Cited {{citation_ids}}.'),
       ],
     },
     {

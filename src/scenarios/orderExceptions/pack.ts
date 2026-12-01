@@ -7,7 +7,7 @@ import { createOrderTools } from './tools';
 
 export const orderExceptions: ScenarioPack = {
   id: 'order_exceptions',
-  version: '2026.11.30',
+  version: '2026.12.01',
   businessId: 'demo.marketplace',
   workflow: orderExceptionWorkflow,
   title: 'Order exceptions',

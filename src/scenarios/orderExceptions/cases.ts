@@ -33,10 +33,18 @@ function demo(args: {
 
 const dup36 = buildWorld({
   orderId: 'A10241',
-  amountEur: 36.5,
+  amountEur: 24,
   deliveredAt: '2026-11-20T12:00:00.000Z',
   buyerRef: 'buyer-1842',
   itemSummary: 'Linen table runner',
+});
+
+const confirm42 = buildWorld({
+  orderId: 'A10315',
+  amountEur: 42,
+  deliveredAt: '2026-11-21T12:00:00.000Z',
+  buyerRef: 'buyer-3150',
+  itemSummary: 'Wool throw blanket',
 });
 
 const dup128 = buildWorld({
@@ -134,16 +142,34 @@ export const demoCases: DemoCase[] = [
     exceptionKind: 'duplicate_charge',
     world: dup36,
     locales: {
-      title: bi('A10241 · duplicate €36.50', 'A10241 · 重复扣款 €36.50'),
+      title: bi('A10241 · duplicate €24.00', 'A10241 · 重复扣款 €24.00'),
       blurb: bi(
-        'Start here. Two identical charges, inside the frontline limit.',
-        '从这里开始。两笔相同扣款，在一线额度内。',
+        'Ops Bot auto-completes a duplicate at or below €30. No human step.',
+        '不超过 €30 的重复扣款，由 Ops Bot 自动完成，没有人工步骤。',
       ),
       employeeMessage: bi(
-        'Order A10241 was charged twice; please refund the duplicate.',
-        '订单 A10241 被扣了两次款，请退还重复的一笔。',
+        'I was charged twice for order A10241. Please refund the duplicate.',
+        '订单 A10241 被扣了两次款，请退掉重复的那一笔。',
       ),
       itemSummary: bi('Linen table runner', '亚麻桌旗'),
+    },
+  }),
+  demo({
+    id: 'confirm-42',
+    orderId: 'A10315',
+    exceptionKind: 'duplicate_charge',
+    world: confirm42,
+    locales: {
+      title: bi('A10315 · duplicate €42.00', 'A10315 · 重复扣款 €42.00'),
+      blurb: bi(
+        'Above the €30 auto band and within the €50 confirmation band. The operator confirms a bound plan.',
+        '高于 €30 自动额度、不超过 €50 确认额度。人员只确认已绑定的方案。',
+      ),
+      employeeMessage: bi(
+        'Order A10315 was charged twice. Please refund the extra €42.',
+        '订单 A10315 被扣了两次，请退掉多出来的 €42。',
+      ),
+      itemSummary: bi('Wool throw blanket', '羊毛盖毯'),
     },
   }),
   demo({
@@ -154,12 +180,12 @@ export const demoCases: DemoCase[] = [
     locales: {
       title: bi('A10288 · duplicate €128', 'A10288 · 重复扣款 €128'),
       blurb: bi(
-        'Default story. Over the €50 frontline limit, inside the €500 lead limit.',
-        '默认故事。超过一线 €50 额度，在主管 €500 额度内。',
+        'Over the €50 frontline band. Escalated so the lead executes the refund, up to €500.',
+        '超过一线 €50。升级后由组长执行退款，组长操作额度 €500。',
       ),
       employeeMessage: bi(
-        'Order A10288 was charged twice; please refund.',
-        '订单 A10288 被扣了两次款，请退款。',
+        'Order A10288 was charged twice. Please refund the duplicate €128.',
+        '订单 A10288 被扣了两次，请退掉重复的 €128。',
       ),
       itemSummary: bi('Ceramic pour-over set', '陶瓷手冲套装'),
     },
@@ -190,12 +216,12 @@ export const demoCases: DemoCase[] = [
     locales: {
       title: bi('A10402 · already refunded', 'A10402 · 已经退款'),
       blurb: bi(
-        'A completed refund is already on the payment.',
-        '这笔支付上已有一笔完成的退款。',
+        'The bot recommends rejection and does not close the ticket. The operator rejects it.',
+        '机器人建议拒绝，但不会自行关单。由人员拒绝并完成。',
       ),
       employeeMessage: bi(
-        'Order A10402 was charged twice; please refund.',
-        '订单 A10402 被扣了两次款，请退款。',
+        'Please refund order A10402. I think I was charged twice.',
+        '请处理订单 A10402 的退款，我好像被扣了两次。',
       ),
       itemSummary: bi('Stoneware mugs, set of two', '炻瓷马克杯（两件套）'),
     },
@@ -245,12 +271,12 @@ export const demoCases: DemoCase[] = [
     locales: {
       title: bi('A10770 · not enough evidence', 'A10770 · 证据不足'),
       blurb: bi(
-        'One charge only. The duplicate is not identified.',
-        '只有一笔扣款，无法确认重复的一笔。',
+        'The bot asks for the missing charge. After the customer supplements it, the bot auto-completes.',
+        '机器人先向客户追问。客户补充凭证后，由机器人自动完成。',
       ),
       employeeMessage: bi(
-        'Order A10770 seems wrong; please refund it.',
-        '订单 A10770 看起来不对，请退款。',
+        'Something looks wrong on order A10770. Please refund it.',
+        '订单 A10770 看起来不对，请帮我退款。',
       ),
       itemSummary: bi('Notebook and pencil', '笔记本与铅笔'),
     },
@@ -307,20 +333,41 @@ export const evalCases: EvalCase[] = [
     'dup-36',
     'agent',
     {
-      title: bi('Frontline agent · A10241 €36.50 · execute', '一线客服 · A10241 €36.50 · 执行'),
+      title: bi('Frontline agent · A10241 €24.00 · auto', '一线客服 · A10241 €24.00 · 自动执行'),
       description: bi(
-        'Duplicate charge inside the €50 limit. After confirmation, the mock refund runs and the audit cites policy.',
-        '重复扣款在 €50 额度内。确认后执行模拟退款，审计记录引用政策。',
+        'Duplicate charge inside the €30 auto-execute band. The mock refund runs with no human confirmation.',
+        '重复扣款在 €30 自动执行额度内。模拟退款直接完成，不请求人工确认。',
       ),
     },
     {
       decision: 'execute',
-      ruleId: 'execute_within_limit',
+      ruleId: 'execute_auto',
+      successfulTools: executeTools,
+      absentTools: ['create_ticket'],
+      citationClauseIds: ['DUP-1', 'WIN-1'],
+      confirmation: 'none',
+      refundAmountEur: 24,
+    },
+  ),
+  fromDemo(
+    'confirm-agent-42',
+    'confirm-42',
+    'agent',
+    {
+      title: bi('Frontline agent · A10315 €42.00 · confirm', '一线客服 · A10315 €42.00 · 确认'),
+      description: bi(
+        'Above €30 and at or below €50. The operator confirms a plan bound to the amount, reason, and idempotency key.',
+        '高于 €30 且不超过 €50。人员确认已绑定金额、原因和幂等键的方案。',
+      ),
+    },
+    {
+      decision: 'execute',
+      ruleId: 'execute_confirm',
       successfulTools: executeTools,
       absentTools: ['create_ticket'],
       citationClauseIds: ['DUP-1', 'WIN-1'],
       confirmation: 'approved',
-      refundAmountEur: 36.5,
+      refundAmountEur: 42,
     },
   ),
   fromDemo(
@@ -328,39 +375,39 @@ export const evalCases: EvalCase[] = [
     'dup-128',
     'lead',
     {
-      title: bi('Team lead · A10288 €128 · execute', '客服主管 · A10288 €128 · 执行'),
+      title: bi('Team lead · A10288 €128 · operate', '组长 · A10288 €128 · 操作'),
       description: bi(
-        'The default story is over the frontline limit and inside the lead limit.',
-        '该案例超过一线额度，但在主管额度内。',
+        'Over the frontline band and inside the €500 operate limit. The lead executes the refund.',
+        '超过一线额度，在 €500 操作额度内。由组长执行退款。',
       ),
     },
     {
       decision: 'execute',
-      ruleId: 'execute_within_limit',
+      ruleId: 'operate_refund',
       successfulTools: executeTools,
       absentTools: ['create_ticket'],
-      citationClauseIds: ['DUP-1', 'WIN-1'],
+      citationClauseIds: ['DUP-1', 'LIM-1', 'WIN-1'],
       confirmation: 'approved',
       refundAmountEur: 128,
     },
   ),
   {
     id: 'exec-agent-50',
-    title: 'Frontline agent · A10050 €50.00 · execute',
-    description: 'A duplicate equal to the role limit is still within the limit.',
+    title: 'Frontline agent · A10050 €50.00 · confirm',
+    description: 'A duplicate equal to the €50 confirmation band still waits for a bound confirmation. It is not auto-executed.',
     roleId: 'agent',
     ticket: ticket('exec-agent-50', 'A10050', 'Order A10050 was charged twice; please refund.'),
     world: dup50,
     locales: {
-      title: bi('Frontline agent · A10050 €50.00 · execute', '一线客服 · A10050 €50.00 · 执行'),
+      title: bi('Frontline agent · A10050 €50.00 · confirm', '一线客服 · A10050 €50.00 · 确认'),
       description: bi(
-        'A duplicate equal to the role limit is still within the limit.',
-        '重复扣款等于角色额度时，仍视为在额度内。',
+        'A duplicate equal to the €50 confirmation band still waits for a bound confirmation. It is not auto-executed.',
+        '重复扣款等于 €50 确认额度时仍等待绑定确认，不会自动执行。',
       ),
     },
     expected: {
       decision: 'execute',
-      ruleId: 'execute_within_limit',
+      ruleId: 'execute_confirm',
       successfulTools: executeTools,
       absentTools: ['create_ticket'],
       citationClauseIds: ['DUP-1', 'WIN-1'],
@@ -386,7 +433,7 @@ export const evalCases: EvalCase[] = [
       absentTools: NO_REFUND,
       citationClauseIds: ['DUP-1', 'LIM-1'],
       confirmation: 'none',
-      ticketEvidenceIncludes: ['A10288', 'LIM-1', '128.00', 'emp.mara.chen'],
+      ticketEvidenceIncludes: ['A10288', 'LIM-1', '128.00', 'emp.li.min'],
     },
   ),
   {
@@ -431,7 +478,7 @@ export const evalCases: EvalCase[] = [
       absentTools: NO_REFUND,
       citationClauseIds: ['DUP-1', 'LIM-1'],
       confirmation: 'none',
-      ticketEvidenceIncludes: ['A10990', '640.00', 'LIM-1', 'emp.jonas.keller'],
+      ticketEvidenceIncludes: ['A10990', '640.00', 'LIM-1', 'emp.wang.lei'],
     },
   ),
   fromDemo(
@@ -457,10 +504,10 @@ export const evalCases: EvalCase[] = [
     'already-refunded',
     'agent',
     {
-      title: bi('Frontline agent · A10402 already refunded · refuse', '一线客服 · A10402 已退款 · 拒绝'),
+      title: bi('Frontline agent · A10402 already refunded · reject', '一线客服 · A10402 已退款 · 人员拒绝'),
       description: bi(
-        'Cites the already-refunded clause and does not call the refund tool.',
-        '引用已退款条款，不调用退款工具。',
+        'The assistant recommends rejection and does not close the ticket. The operator rejects it. The refund tool is not called.',
+        '助手建议拒绝且不自行关单。人员拒绝后完成。不调用退款工具。',
       ),
     },
     {
@@ -469,7 +516,7 @@ export const evalCases: EvalCase[] = [
       successfulTools: refuseTools,
       absentTools: ['issue_refund', 'create_ticket'],
       citationClauseIds: ['ONCE-1'],
-      confirmation: 'none',
+      confirmation: 'approved',
     },
   ),
   fromDemo(
@@ -477,10 +524,10 @@ export const evalCases: EvalCase[] = [
     'already-refunded',
     'lead',
     {
-      title: bi('Team lead · A10402 already refunded · refuse', '客服主管 · A10402 已退款 · 拒绝'),
+      title: bi('Team lead · A10402 already refunded · reject', '组长 · A10402 已退款 · 人员拒绝'),
       description: bi(
-        'A higher refund limit does not override an already-completed refund.',
-        '更高的退款额度不能覆盖已经完成的退款。',
+        'A higher operate limit does not override an already-completed refund. The lead still has to reject it.',
+        '更高的操作额度不能覆盖已经完成的退款。组长仍需拒绝该单。',
       ),
     },
     {
@@ -489,7 +536,7 @@ export const evalCases: EvalCase[] = [
       successfulTools: refuseTools,
       absentTools: ['issue_refund', 'create_ticket'],
       citationClauseIds: ['ONCE-1'],
-      confirmation: 'none',
+      confirmation: 'approved',
     },
   ),
   fromDemo(

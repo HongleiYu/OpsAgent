@@ -16,9 +16,9 @@ const onceTitle = 'Already refunded';
 const onceText =
   'An order that already has a completed refund must not be refunded again. Refuse the request and cite this clause. Do not call the refund tool.';
 
-const limitTitle = 'Role refund limit';
+const limitTitle = 'Role refund bands';
 const limitText =
-  "The signed-in employee's role has a refund limit. If the duplicate amount is above that limit, escalate to the supervisor queue with the order, the payment, and this clause. Do not issue the refund.";
+  'The signed-in role has three refund bands. At or below the auto-execute amount, and only when every structured rule matches, the assistant may issue the refund with no human confirmation. Above that, and at or below the confirmation amount, the assistant binds a plan to the exact amount, reason, and idempotency key; a person confirms that plan and cannot edit the parameters. Above the role refund limit, escalate and do not issue the refund. A lead who receives the escalation operates the refund up to the lead limit. Operating is not confirming a plan, and confirming is not auto-execute.';
 
 const evidenceTitle = 'Evidence before action';
 const evidenceText =
@@ -90,11 +90,11 @@ export const orderExceptionKnowledge: PolicyClause[] = [
       title: bi(limitTitle, '角色退款额度'),
       text: bi(
         limitText,
-        '当前登录员工的角色有退款额度。如果重复扣款金额高于该额度，应将订单、支付记录和本条款升级到主管队列。不要直接退款。',
+        '当前角色有三档退款额度。不超过自动执行金额、且结构化规则全部匹配时，助手可以直接退款，不需要人工确认。高于自动执行、且不超过确认金额时，助手把方案绑定到确切的金额、原因和幂等键上；人员只确认该方案，不能改参数。超过角色退款上限时升级，不要退款。接到升级的组长在本人额度内亲自执行退款。执行不是确认方案，确认也不是自动执行。',
       ),
       applies: bi(
-        'The duplicate amount is compared with the signed-in role limit before a refund can be approved.',
-        '在批准退款之前，重复扣款金额会与当前角色的额度比较。',
+        'The duplicate amount is compared with the signed-in role bands before any refund moves.',
+        '在退款发生之前，重复扣款金额会与当前角色的各档额度比较。',
       ),
     },
   },

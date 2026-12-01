@@ -61,6 +61,28 @@ export function ArchitecturePage() {
         </li>
       </ul>
 
+      <h2>{m.architecture.flowTitle}</h2>
+      <p>{m.architecture.flowBody}</p>
+      <dl className="stack">
+        {m.architecture.flows.map((row) => (
+          <div key={row.name}>
+            <dt>{row.name}</dt>
+            <dd>{row.detail}</dd>
+          </div>
+        ))}
+      </dl>
+      <h2>{m.architecture.statusTitle}</h2>
+      <dl className="stack">
+        {m.architecture.statuses.map((row) => (
+          <div key={row.name}>
+            <dt>{row.name}</dt>
+            <dd>{row.detail}</dd>
+          </div>
+        ))}
+      </dl>
+      <h2>{m.architecture.diagramTitle}</h2>
+      <pre>{m.architecture.diagram}</pre>
+
       <h2>{m.architecture.workflowTitle}</h2>
       <p>{m.architecture.workflowBody}</p>
       <h3>{m.architecture.nodeIntro}</h3>
