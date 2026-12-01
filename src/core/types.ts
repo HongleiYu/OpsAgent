@@ -207,6 +207,9 @@ export interface ApprovalChainStep {
   requiredRole: string;
 }
 
+/** How a paused irreversible step is waiting. Auto-execute never pauses here. */
+export type GateMode = 'confirm' | 'auto' | 'operate' | 'reject';
+
 export interface ProposedAction {
   tool: string;
   input: Record<string, unknown>;
@@ -216,6 +219,10 @@ export interface ProposedAction {
     mode: 'single';
     chain: ApprovalChainStep[];
   };
+  /** Present on workflow gates. The planner loop omits it and means confirm. */
+  gate?: GateMode;
+  /** Stable binding of tool, parameters, and cited clauses. */
+  binding?: string;
 }
 
 export interface ConfirmationGate {
@@ -248,7 +255,8 @@ export type Predicate =
   | { op: 'gt' | 'gte' | 'lt' | 'lte'; path: string; value: number }
   | { op: 'and' | 'or'; of: Predicate[] }
   | { op: 'not'; of: Predicate }
-  | { op: 'role_limit_exceeded'; amountPath: string; limitField: string };
+  | { op: 'role_limit_exceeded'; amountPath: string; limitField: string }
+  | { op: 'within_role_limit'; amountPath: string; limitField: string };
 
 export interface SignalDefinition {
   id: string;
@@ -484,7 +492,7 @@ export type WorkflowNode =
       safety: 'none' | 'cleared';
     }
   | { id: string; type: 'precheck'; ruleId: string; tool: string; next: string; onFail: string }
-  | { id: string; type: 'confirm'; ruleId: string; tool: string; next: string; onReject: string }
+  | { id: string; type: 'confirm'; ruleId: string; tool: string; next: string; onReject: string; mode?: GateMode }
   | {
       id: string;
       type: 'recheck';

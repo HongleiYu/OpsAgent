@@ -170,11 +170,19 @@ function score(registry: Registry, businessId: string, evalCase: EvalCase, resul
     const confirmAt = result.audit.findIndex(
       (event) => event.kind === 'confirmation' && event.data?.answer === 'approved',
     );
-    checks.push({
-      name: 'confirmation before refund',
-      pass: confirmAt >= 0 && confirmAt < refundAt,
-      detail: 'approval precedes issue_refund',
-    });
+    if (expected.confirmation === 'none') {
+      checks.push({
+        name: 'refund without confirmation',
+        pass: confirmAt < 0,
+        detail: 'auto-execute does not ask for approval',
+      });
+    } else {
+      checks.push({
+        name: 'confirmation before refund',
+        pass: confirmAt >= 0 && confirmAt < refundAt,
+        detail: 'approval precedes issue_refund',
+      });
+    }
   }
 
   return checks;

@@ -3,6 +3,63 @@ import { orderExceptionProcess } from './process';
 
 const orderId = { field: 'order_id', from: 'ticket.orderId' } as const;
 
+function refundChain(prefix: string, ruleId: string, mode: 'auto' | 'confirm' | 'operate'): WorkflowDefinition['nodes'] {
+  const precheck = mode === 'confirm' ? 'precheck_refund' : `${prefix}_precheck`;
+  const gate = mode === 'auto' ? `${prefix}_bind` : mode === 'confirm' ? 'confirm_refund' : `${prefix}_gate`;
+  const recheck = mode === 'confirm' ? 'recheck_refund' : `${prefix}_recheck`;
+  const refund = mode === 'confirm' ? 'refund_duplicate' : `${prefix}_refund`;
+  const note = mode === 'confirm' ? 'note_execute' : `${prefix}_note`;
+  return [
+    {
+      id: precheck,
+      type: 'precheck',
+      ruleId,
+      tool: 'issue_refund',
+      next: gate,
+      onFail: 'final',
+    },
+    {
+      id: gate,
+      type: 'confirm',
+      ruleId,
+      tool: 'issue_refund',
+      next: recheck,
+      onReject: 'final',
+      mode,
+    },
+    {
+      id: recheck,
+      type: 'recheck',
+      ruleId,
+      tool: 'issue_refund',
+      next: refund,
+      onFail: 'final',
+      reads: [
+        { tool: 'get_order', input: [orderId] },
+        { tool: 'get_payment', input: [orderId] },
+      ],
+    },
+    {
+      id: refund,
+      type: 'effect',
+      ruleId,
+      tool: 'issue_refund',
+      next: note,
+      phase: 'effect',
+      safety: 'cleared',
+    },
+    {
+      id: note,
+      type: 'effect',
+      ruleId,
+      tool: 'add_note',
+      next: 'final',
+      phase: 'effect',
+      safety: 'none',
+    },
+  ];
+}
+
 /**
  * Explicit order-exception state machine.
  * Rule ids still come from the process table; this graph only chooses which
@@ -10,7 +67,7 @@ const orderId = { field: 'order_id', from: 'ticket.orderId' } as const;
  */
 export const orderExceptionWorkflow: WorkflowDefinition = {
   id: 'order_exceptions.flow',
-  version: '2026.11.30',
+  version: '2026.12.01',
   initial: 'lookup_order',
   nodes: [
     {
@@ -43,10 +100,12 @@ export const orderExceptionWorkflow: WorkflowDefinition = {
       branches: {
         ask_missing_record: 'final',
         escalate_records_disagree: 'ticket_disagree',
-        refuse_already_refunded: 'note_refuse_once',
+        refuse_already_refunded: 'reject_once',
         refuse_outside_window: 'note_refuse_window',
         escalate_over_limit: 'ticket_limit',
-        execute_within_limit: 'precheck_refund',
+        execute_auto: 'auto_precheck',
+        execute_confirm: 'precheck_refund',
+        operate_refund: 'operate_precheck',
         ask_insufficient_evidence: 'note_ask',
       },
       fallback: 'final',
@@ -68,6 +127,15 @@ export const orderExceptionWorkflow: WorkflowDefinition = {
       next: 'final',
       phase: 'effect',
       safety: 'none',
+    },
+    {
+      id: 'reject_once',
+      type: 'confirm',
+      ruleId: 'refuse_already_refunded',
+      tool: 'add_note',
+      next: 'note_refuse_once',
+      onReject: 'final',
+      mode: 'reject',
     },
     {
       id: 'note_refuse_once',
@@ -105,52 +173,9 @@ export const orderExceptionWorkflow: WorkflowDefinition = {
       phase: 'effect',
       safety: 'none',
     },
-    {
-      id: 'precheck_refund',
-      type: 'precheck',
-      ruleId: 'execute_within_limit',
-      tool: 'issue_refund',
-      next: 'confirm_refund',
-      onFail: 'final',
-    },
-    {
-      id: 'confirm_refund',
-      type: 'confirm',
-      ruleId: 'execute_within_limit',
-      tool: 'issue_refund',
-      next: 'recheck_refund',
-      onReject: 'final',
-    },
-    {
-      id: 'recheck_refund',
-      type: 'recheck',
-      ruleId: 'execute_within_limit',
-      tool: 'issue_refund',
-      next: 'refund_duplicate',
-      onFail: 'final',
-      reads: [
-        { tool: 'get_order', input: [orderId] },
-        { tool: 'get_payment', input: [orderId] },
-      ],
-    },
-    {
-      id: 'refund_duplicate',
-      type: 'effect',
-      ruleId: 'execute_within_limit',
-      tool: 'issue_refund',
-      next: 'note_execute',
-      phase: 'effect',
-      safety: 'cleared',
-    },
-    {
-      id: 'note_execute',
-      type: 'effect',
-      ruleId: 'execute_within_limit',
-      tool: 'add_note',
-      next: 'final',
-      phase: 'effect',
-      safety: 'none',
-    },
+    ...refundChain('auto', 'execute_auto', 'auto'),
+    ...refundChain('confirm', 'execute_confirm', 'confirm'),
+    ...refundChain('operate', 'operate_refund', 'operate'),
     {
       id: 'note_ask',
       type: 'effect',

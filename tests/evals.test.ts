@@ -48,7 +48,10 @@ describe('registry', () => {
   it('ships one business and one scenario and can load another without a core change', async () => {
     expect(demoRegistry.businesses.map((business) => business.id)).toEqual(['demo.marketplace']);
     expect(demoRegistry.listScenarios(DEMO_BUSINESS_ID).map((scenario) => scenario.id)).toEqual(['order_exceptions']);
+    expect(demoRegistry.role(DEMO_BUSINESS_ID, 'agent').limits.refund_auto_execute_eur).toBe(30);
+    expect(demoRegistry.role(DEMO_BUSINESS_ID, 'agent').limits.refund_confirm_eur).toBe(50);
     expect(demoRegistry.role(DEMO_BUSINESS_ID, 'agent').limits.refund_limit_eur).toBe(50);
+    expect(demoRegistry.role(DEMO_BUSINESS_ID, 'lead').limits.refund_operate_eur).toBe(500);
     expect(demoRegistry.role(DEMO_BUSINESS_ID, 'lead').limits.refund_limit_eur).toBe(500);
 
     const otherBusiness = {

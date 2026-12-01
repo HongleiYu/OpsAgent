@@ -39,6 +39,12 @@ export function evaluatePredicate(predicate: Predicate, context: EvalContext): b
       if (typeof amount !== 'number' || typeof cap !== 'number') return false;
       return amount > cap;
     }
+    case 'within_role_limit': {
+      const amount = getPath(context, predicate.amountPath);
+      const cap = context.role.limits[predicate.limitField];
+      if (typeof amount !== 'number' || typeof cap !== 'number') return false;
+      return cap > 0 && amount <= cap;
+    }
     default: {
       const _never: never = predicate;
       return _never;

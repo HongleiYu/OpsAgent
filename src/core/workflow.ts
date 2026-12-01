@@ -324,8 +324,9 @@ export async function runWorkflow(options: {
     input: Record<string, unknown>,
     phase: string,
     node: string,
+    confirmation: ToolCallRecord['confirmation'],
   ): Promise<ToolCallRecord | null> => {
-    const first = await invoke(tool, input, phase, node, 'approved');
+    const first = await invoke(tool, input, phase, node, confirmation);
     if (!first) return null;
     if (first.ok || first.error?.code !== 'TIMEOUT') return first;
     const idempotencyKey = first.idempotencyKey;
@@ -346,7 +347,7 @@ export async function runWorkflow(options: {
     });
     const cached = options.tools.query?.(idempotencyKey) ?? null;
     if (cached?.ok) {
-      cached.confirmation = 'approved';
+      cached.confirmation = confirmation;
       remember(cached, node);
       return cached;
     }
@@ -365,7 +366,7 @@ export async function runWorkflow(options: {
       actor: options.actor,
       now: clock.now(),
     });
-    retry.confirmation = 'approved';
+    retry.confirmation = confirmation;
     remember(retry, node);
     return retry;
   };
@@ -479,7 +480,7 @@ export async function runWorkflow(options: {
     }
 
     if (node.type === 'confirm') {
-      const approved = await confirm(node.id, node.ruleId, node.tool);
+      const approved = await confirm(node.id, node.ruleId, node.tool, node.mode ?? 'confirm');
       nodeId = approved ? node.next : node.onReject;
       continue;
     }
@@ -562,7 +563,7 @@ export async function runWorkflow(options: {
     return true;
   }
 
-  async function confirm(node: string, ruleId: string, tool: string): Promise<boolean> {
+  async function confirm(node: string, ruleId: string, tool: string, mode: 'confirm' | 'auto' | 'operate' | 'reject' = 'confirm'): Promise<boolean> {
     const effect = effectFor(ruleId, tool);
     if (!effect) {
       fail(`I will not call ${tool} because the effect is missing.`, ruleId, 'ask');
@@ -575,14 +576,26 @@ export async function runWorkflow(options: {
     }
     const clauseIds = memory.cited.map((clause) => clause.clauseId);
     const binding = approvalBinding(tool, built.input, clauseIds);
+    memory.approved = { tool, input: built.input, binding, clauseIds };
+    if (mode === 'auto') {
+      pushTrace({
+        node,
+        step: 'confirm',
+        summary: `Auto-bound ${tool}. No human confirmation.`,
+        tool,
+        data: { binding, parameters: built.input, clauseIds, gate: 'auto' },
+      });
+      return true;
+    }
     const proposal: ProposedAction = {
       tool,
       input: built.input,
       message: built.proposal ?? built.purpose,
       citations: memory.cited,
       approval: { mode: 'single', chain: [...APPROVAL_CHAIN] },
+      gate: mode,
+      binding,
     };
-    memory.approved = { tool, input: built.input, binding, clauseIds };
     setSnapshot({
       node,
       status: 'awaiting_confirmation',
@@ -599,17 +612,24 @@ export async function runWorkflow(options: {
     const answer = await options.confirmation.request(proposal);
     memory.confirmations[tool] = answer;
     setSnapshot({ status: 'running', pendingApproval: undefined });
+    const actorName = options.actor.displayName;
+    const summary =
+      answer !== 'approved'
+        ? `${actorName} declined ${tool}.`
+        : mode === 'operate'
+          ? `${actorName} executed ${tool}.`
+          : mode === 'reject'
+            ? `${actorName} rejected the case. The assistant did not close it alone.`
+            : `${actorName} approved ${tool}.`;
     publish({
       kind: 'confirmation',
-      summary:
-        answer === 'approved'
-          ? `${options.actor.displayName} approved ${tool}.`
-          : `${options.actor.displayName} declined ${tool}.`,
+      summary,
       tool,
       input: built.input,
       citations: memory.cited,
       data: {
         answer,
+        gate: mode,
         approval: proposal.approval,
         binding,
         parameters: built.input,
@@ -712,7 +732,7 @@ export async function runWorkflow(options: {
     }
     emit({ type: 'agent_message', text: built.purpose });
     const record = irreversible.has(tool)
-      ? await invokeIrreversible(tool, built.input, phase, node)
+      ? await invokeIrreversible(tool, built.input, phase, node, memory.confirmations[tool] === 'approved' ? 'approved' : 'not_required')
       : await invoke(tool, built.input, phase, node, 'not_required');
     if (!record) return false;
     if (!record.ok) {

@@ -166,7 +166,7 @@ describe('agent loop', () => {
           return {
             type: 'call_tool',
             tool: 'issue_refund',
-            input: { order_id: 'A10241', amount_eur: 36.5, charge_id: 'ch_A10241_2', reason: 'duplicate_charge' },
+            input: { order_id: 'A10241', amount_eur: 24, charge_id: 'ch_A10241_2', reason: 'duplicate_charge' },
             purpose: 'Refund without reading policy.',
             citations: [],
           };
@@ -191,7 +191,7 @@ describe('agent loop', () => {
     expect(result.audit.some((event) => event.kind === 'policy_required')).toBe(true);
   });
 
-  it('does not call issue_refund when confirmation is declined', async () => {
+  it('auto-executes A10241 even when the confirmation script would reject', async () => {
     const result = await runCase({
       registry: demoRegistry,
       businessId: DEMO_BUSINESS_ID,
@@ -202,11 +202,29 @@ describe('agent loop', () => {
       confirmation: scriptedConfirmation('rejected'),
       clock: frozenClock(AS_OF),
     });
+    expect(result.decision).toBe('execute');
+    expect(result.ruleId).toBe('execute_auto');
+    expect(result.audit.some((event) => event.kind === 'confirmation')).toBe(false);
+    expect(result.calls.some((call) => call.tool === 'issue_refund' && call.ok)).toBe(true);
+  });
+
+  it('does not call issue_refund when a bound confirmation is declined', async () => {
+    const result = await runCase({
+      registry: demoRegistry,
+      businessId: DEMO_BUSINESS_ID,
+      scenarioId: DEMO_SCENARIO_ID,
+      roleId: 'agent',
+      ticket: demo('confirm-42').ticket,
+      world: demo('confirm-42').world,
+      confirmation: scriptedConfirmation('rejected'),
+      clock: frozenClock(AS_OF),
+    });
     expect(result.decision).toBe('cancelled');
     expect(result.calls.some((call) => call.tool === 'issue_refund')).toBe(false);
     const confirmation = result.audit.find((event) => event.kind === 'confirmation');
     expect(confirmation?.data?.answer).toBe('rejected');
-    expect(confirmation?.actor.id).toBe('emp.mara.chen');
+    expect(confirmation?.data?.gate).toBe('confirm');
+    expect(confirmation?.actor.id).toBe('emp.li.min');
   });
 
   it('keeps two execute runs from sharing refund state', async () => {

@@ -1,22 +1,17 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { frozenClock } from '../src/core/clock';
-import { runCase } from '../src/core/runCase';
 import { en } from '../src/locales/en';
 import { LOCALE_STORAGE_KEY, messagesFor, readStoredLocale } from '../src/locales';
 import { zhCN } from '../src/locales/zh-CN';
 import { demoCases, evalCases } from '../src/scenarios/orderExceptions/cases';
-import { AS_OF } from '../src/scenarios/orderExceptions/constants';
 import { orderExceptionKnowledge } from '../src/scenarios/orderExceptions/knowledge';
 import { App } from '../src/ui/App';
 import { formatDateTime, formatMoney } from '../src/ui/format';
-import { presentSession } from '../src/ui/present';
+import { I18nProvider } from '../src/ui/i18n';
 import { parseHash } from '../src/ui/router';
-import { GUIDED_STEPS, initialSession, reduceSession } from '../src/ui/session';
-import { DEMO_BUSINESS_ID, DEMO_SCENARIO_ID, demoRegistry } from '../src/demo/catalog';
-
-const caseIds = demoCases.map((item) => item.id);
+import { Workbench } from '../src/ui/Workbench';
+import { initialWorkbench, presentTask, reduceWorkbench, visibleTasks } from '../src/ui/workbench';
 
 function leaves(value: unknown, prefix = ''): Map<string, string> {
   const out = new Map<string, string>();
@@ -39,103 +34,38 @@ function leaves(value: unknown, prefix = ''): Map<string, string> {
   return out;
 }
 
-describe('guided demo', () => {
-  it('maps the five steps onto existing cases and roles', () => {
-    expect(GUIDED_STEPS.map((step) => [step.caseId, step.roleId])).toEqual([
-      ['dup-36', 'agent'],
-      ['dup-128', 'agent'],
-      ['dup-128', 'lead'],
-      ['already-refunded', 'agent'],
-      [null, null],
+describe('my tasks', () => {
+  it('lands on five tasks with their characteristic statuses for the frontline login', () => {
+    const state = initialWorkbench();
+    expect(visibleTasks(state).map((task) => [task.orderId, task.status, task.outcome])).toEqual([
+      ['A10241', 'completed', 'auto'],
+      ['A10315', 'awaiting_confirmation', null],
+      ['A10288', 'awaiting_action', null],
+      ['A10402', 'awaiting_action', null],
+      ['A10770', 'waiting_customer', null],
     ]);
+    const lead = reduceWorkbench(state, { type: 'setLogin', login: 'lead' });
+    expect(visibleTasks(lead).map((task) => task.orderId)).toEqual(['A10288']);
+    expect(presentTask(lead.tasks.A10288, 'lead', 'en', en).actions).toContain('execute');
+    expect(presentTask(lead.tasks.A10288, 'lead', 'en', en).actions).not.toContain('confirm');
+    expect(presentTask(state.tasks.A10288, 'agent', 'en', en).escalated).toBe(true);
+    expect(presentTask(state.tasks.A10288, 'agent', 'en', en).actions).not.toContain('execute');
+    expect(presentTask(state.tasks.A10315, 'agent', 'zh-CN', zhCN).prompt).toContain('确认');
+    expect(presentTask(state.tasks.A10402, 'agent', 'en', en).actions).toContain('reject');
+    expect(presentTask(state.tasks.A10770, 'agent', 'en', en).actions).toContain('supplement');
     const orderIds = demoCases.map((item) => item.ticket.orderId);
-    expect(orderIds).toContain('A10241');
-    expect(orderIds).toContain('A10288');
-    expect(orderIds).toContain('A10402');
-    expect(orderIds).toContain('A10555');
-    expect(orderIds).toContain('A10770');
-    expect(orderIds).not.toContain('A10293');
-    expect(orderIds).not.toContain('A10310');
-    for (const step of GUIDED_STEPS) {
-      if (step.caseId) expect(caseIds).toContain(step.caseId);
-    }
+    expect(orderIds).toEqual(expect.arrayContaining(['A10241', 'A10315', 'A10288', 'A10402', 'A10770']));
   });
 
-  it('switches the case and role together and clears the previous run', () => {
-    let state = reduceSession(initialSession(), { type: 'applyStep', step: GUIDED_STEPS[1] }, caseIds);
-    expect(state.caseId).toBe('dup-128');
-    expect(state.roleId).toBe('agent');
-    expect(presentSession(state, 'en').orderId).toBe('A10288');
-    state = reduceSession(state, { type: 'applyStep', step: GUIDED_STEPS[2] }, caseIds);
-    const lead = presentSession(state, 'en');
-    expect(lead.orderId).toBe('A10288');
-    expect(lead.roleId).toBe('lead');
-    expect(lead.refundLimitLabel).toMatch(/500/);
-    expect(presentSession(state, 'zh-CN').roleTitle).toBe('客服主管');
-    state = reduceSession(state, { type: 'applyStep', step: GUIDED_STEPS[3] }, caseIds);
-    expect(presentSession(state, 'en').orderId).toBe('A10402');
-    expect(presentSession(state, 'en').orderId).not.toBe('A10288');
-  });
-});
-
-describe('selected case is the only case on screen', () => {
-  it('drops another case from the workspace, trace, and audit', async () => {
-    const result = await runCase({
-      registry: demoRegistry,
-      businessId: DEMO_BUSINESS_ID,
-      scenarioId: DEMO_SCENARIO_ID,
-      roleId: 'agent',
-      ticket: demoCases[0].ticket,
-      world: demoCases[0].world,
-      clock: frozenClock(AS_OF),
-      sessionId: 'ui_dup36',
-    });
-    let state = reduceSession(initialSession(), { type: 'start' }, caseIds);
-    state = reduceSession(state, { type: 'finish', result }, caseIds);
-    const english = presentSession(state, 'en');
-    const chinese = presentSession(state, 'zh-CN');
-    expect(english.orderId).toBe('A10241');
-    expect(english.customerRequest).toContain('A10241');
-    expect(english.audit.some((row) => row.kind === 'config_pinned')).toBe(true);
-    expect(english.audit.some((row) => row.kind === 'precheck')).toBe(true);
-    expect(english.audit.some((row) => row.kind === 'recheck')).toBe(true);
-    expect(english.trace.some((row) => row.node === 'recheck_refund')).toBe(true);
-    expect(chinese.policies.some((clause) => clause.clauseId === 'DUP-1')).toBe(true);
-    expect(chinese.policies.map((clause) => clause.text).join(' ')).not.toContain('If two successful charges');
-    expect(chinese.customerRequest).not.toContain('was charged twice');
-
-    state = reduceSession(state, { type: 'selectCase', caseId: 'unknown-order' }, caseIds);
-    const unknown = presentSession(state, 'en');
-    expect(unknown.orderId).toBe('A00000');
-    expect(unknown.audit).toEqual([]);
-    expect(unknown.trace).toEqual([]);
-    expect(unknown.policies).toEqual([]);
-
-    state = reduceSession(state, { type: 'selectCase', caseId: 'dup-36' }, caseIds);
-    const back = JSON.stringify(presentSession(state, 'en'));
-    expect(back).toContain('A10241');
-    expect(back).not.toContain('A00000');
-  });
-
-  it('ignores tool events that arrive after the run was cleared', () => {
-    const state = reduceSession(
-      initialSession(),
-      {
-        type: 'tool',
-        record: {
-          tool: 'get_order',
-          input: { order_id: 'A00000' },
-          idempotencyKey: 'stale',
-          ok: true,
-          elapsedMs: 0,
-          confirmation: 'not_required',
-          output: { order_id: 'A00000', found: false },
-        },
-      },
-      caseIds,
-    );
-    expect(state.tools).toEqual([]);
-    expect(presentSession(state, 'en').orderId).toBe('A10241');
+  it('keeps an open task when the page data is unchanged and closes it for the other login', () => {
+    let state = reduceWorkbench(initialWorkbench(), { type: 'open', orderId: 'A10315' });
+    expect(state.tasks.A10315.open).toBe(true);
+    state = reduceWorkbench(state, { type: 'setFilter', filter: 'awaiting_confirmation' });
+    expect(state.tasks.A10315.open).toBe(true);
+    expect(visibleTasks(state).map((task) => task.orderId)).toEqual(['A10315']);
+    state = reduceWorkbench(state, { type: 'setLogin', login: 'lead' });
+    expect(state.tasks.A10315.open).toBe(false);
+    expect(state.tasks.A10315.status).toBe('awaiting_confirmation');
   });
 });
 
@@ -144,7 +74,7 @@ describe('localization', () => {
     const english = leaves(en);
     const chinese = leaves(zhCN);
     expect([...chinese.keys()].sort()).toEqual([...english.keys()].sort());
-    const sameAllowed = new Set(['brand', 'mark', 'lang.en', 'lang.zh', 'architecture.example']);
+    const sameAllowed = new Set(['brand', 'mark', 'lang.en', 'lang.zh', 'architecture.example', 'workbench.bot']);
     for (const [path, text] of english) {
       const placeholders = [...text.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]).sort();
       const other = [...(chinese.get(path) ?? '').matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]).sort();
@@ -155,7 +85,7 @@ describe('localization', () => {
 
   it('translates case, policy, and eval copy without changing the English source fields', () => {
     expect(demoCases.find((item) => item.id === 'dup-36')?.employeeMessage).toBe(
-      'Order A10241 was charged twice; please refund the duplicate.',
+      'I was charged twice for order A10241. Please refund the duplicate.',
     );
     for (const item of demoCases) {
       expect(item.locales.title.en).toBe(item.title);
@@ -176,14 +106,12 @@ describe('localization', () => {
   });
 
   it('formats money and dates with the active locale', () => {
-    expect(formatMoney(36.5, 'en')).toMatch(/36\.50/);
+    expect(formatMoney(24, 'en')).toMatch(/24\.00/);
     expect(formatMoney(50, 'zh-CN', 'whole')).not.toMatch(/\.00/);
     const english = formatDateTime('2026-11-20T12:00:00.000Z', 'en');
     const chinese = formatDateTime('2026-11-20T12:00:00.000Z', 'zh-CN');
     expect(english).toMatch(/2026/);
-    expect(english).toMatch(/20/);
     expect(chinese).toMatch(/2026/);
-    expect(chinese).toMatch(/20/);
     expect(chinese).not.toBe(english);
   });
 
@@ -208,32 +136,65 @@ describe('localization', () => {
     globalThis.localStorage = previous;
   });
 
-  it('renders the demo in English and Chinese from the dictionaries', () => {
+  it('renders the workbench in English and Chinese from the dictionaries', () => {
     const english = renderToStaticMarkup(createElement(App, { initialLocale: 'en', initialPage: 'demo' }));
-    const workspace = english.slice(english.indexOf('data-testid="workspace"'), english.indexOf('data-testid="inspector"'));
-    expect(english).toContain('Run case');
-    expect(english).toContain('Restart demo');
-    expect(english).toContain('Simulation · Mock data');
-    expect(workspace).toContain('A10241');
-    expect(workspace).not.toContain('A00000');
-    expect(english).toContain('data-case-id="already-refunded"');
-    expect(english).toContain('data-role-id="lead"');
+    expect(english).toContain('My tasks');
+    expect(english).toContain('data-testid="login-agent"');
+    expect(english).toContain('李敏 · Frontline');
+    expect(english).toContain('王磊 · Lead');
+    expect(english).toContain('data-testid="task-A10241"');
+    expect(english).toContain('data-testid="task-A10315"');
+    expect(english).toContain('data-testid="task-A10288"');
+    expect(english).toContain('data-testid="filter-awaiting_confirmation"');
+    expect(english).toContain('Awaiting confirmation');
+    expect(english).not.toContain('Run case');
+    expect(english).not.toContain('data-testid="task-dialog"');
 
     const chinese = renderToStaticMarkup(createElement(App, { initialLocale: 'zh-CN', initialPage: 'demo' }));
-    expect(chinese).toContain('运行案例');
-    expect(chinese).toContain('重新开始演示');
-    expect(chinese).toContain('模拟 · 合成数据');
-    expect(chinese).not.toContain('Run case');
-    expect(chinese).not.toContain('Restart demo');
-    expect(chinese).toContain('订单 A10241 被扣了两次款');
+    expect(chinese).toContain('我的任务');
+    expect(chinese).toContain('李敏 · 一线客服');
+    expect(chinese).toContain('王磊 · 组长');
+    expect(chinese).toContain('待确认');
+    expect(chinese).toContain('待用户补充');
+    expect(chinese).not.toContain('My tasks');
     expect(messagesFor('zh-CN').nav.demo).toBe('演示');
 
+    const opened = reduceWorkbench(initialWorkbench(), { type: 'open', orderId: 'A10315' });
+    const dialog = renderToStaticMarkup(
+      createElement(I18nProvider, {
+        locale: 'en',
+        children: createElement(Workbench, {
+          state: opened,
+          onOpen: () => undefined,
+          onClose: () => undefined,
+          onFilter: () => undefined,
+          onAction: () => undefined,
+        }),
+      }),
+    );
+    const chat = dialog.slice(dialog.indexOf('data-testid="task-chat"'), dialog.indexOf('data-testid="task-logic"'));
+    expect(dialog).toContain('data-testid="task-dialog"');
+    expect(dialog).toContain('data-testid="confirm-plan"');
+    expect(chat).toContain('data-author="customer"');
+    expect(chat).toContain('data-author="bot"');
+    expect(dialog).toContain('Confirm the bound refund plan');
+
     const architecture = renderToStaticMarkup(createElement(App, { initialLocale: 'zh-CN', initialPage: 'architecture' }));
+    expect(architecture).toContain('data-testid="workbench-root"');
+    expect(architecture).toContain('hidden');
     expect(architecture).toContain('预检');
     expect(architecture).toContain('precheck_refund');
     expect(architecture).toContain('recheck_refund');
-    expect(architecture).not.toContain('Order-exception state machine');
     expect(architecture).toContain('LangGraph');
+    expect(architecture).not.toContain('Order-exception state machine');
+    const evaluation = renderToStaticMarkup(createElement(App, { initialLocale: 'en', initialPage: 'evaluation' }));
+    const article = evaluation.slice(evaluation.indexOf('data-testid="page-evaluation"'), evaluation.indexOf('site-footer'));
+    expect(article).toContain('A10315');
+    expect(article).toContain('Dataset splits');
+    expect(article).not.toContain('A10241');
+    expect(article).not.toContain('A10288');
+    expect(article).not.toContain('A10402');
+    expect(article).not.toContain('A10770');
   });
 });
 
