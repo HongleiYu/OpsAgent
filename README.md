@@ -14,17 +14,16 @@ The page runs in the browser. There is no backend. The planner is deterministic,
 
 The public site has three pages: **Demo**, **Architecture**, and **Evaluation**. The address uses a hash (`#/demo`, `#/architecture`, `#/evaluation`) so a refresh stays on GitHub Pages. The header switches **EN | 中文**. That choice is stored in the browser. Demo is the landing page.
 
-### Two-minute path
+### Four scenes
 
-The step bar under the scene toolbar jumps the case and the role:
+The demo shows one scene at a time. Buttons pick the others. The conversation is on the left. The run trace and the audit are on the right. Each scene says which flow it is demonstrating, then waits for a click or a typed step.
 
-1. **Execute.** Frontline agent, **A10241 · duplicate €36.50**. Approve the mock refund. The audit cites the duplicate-charge clause.
-2. **Escalate.** Frontline agent, **A10288 · duplicate €128**. €128 is over the €50 limit, so the agent opens a supervisor ticket and does not refund.
-3. **Team lead.** Same **A10288**, team lead (€500). Approve the mock refund. The order did not change; the role limit did.
-4. **Refuse.** **A10402 · already refunded**. The agent cites that clause and does not call the refund tool. **A10555** is the other refusal: the duplicate is real, but delivery is outside the 30-day window. **A10770** is the insufficient-evidence case (there is no A10310).
-5. **Audit and eval.** Open the audit for this run, then open Evaluation and re-run the suite.
+1. **Within-limit refund.** Frontline agent, **A10241 · duplicate €36.50**. Structured rules pass, then the irreversible-action safety sequence: preview, confirm, re-check, idempotent mock refund, audit.
+2. **Over-limit, then team lead.** **A10288 · duplicate €128**, one scene and two roles. The frontline agent must escalate because €128 is over €50. The same scene then continues as the team lead, who can approve within €500. The role switch is a demo. It is not a real authorization.
+3. **Already refunded.** **A10402**. The rule refuses a second refund. The refund tool is not called.
+4. **Not enough evidence.** **A10770**. The duplicate cannot be identified, so the agent asks and does not refund.
 
-Other cases on the page: an amount over the lead limit, records that disagree, a charge with no duplicate, and an unknown order id. Those ask or escalate, and they do not refund.
+Other fixtures, including the out-of-window order A10555, stay in the scenario pack for tests. They are not scenes on the page.
 
 ## Run it locally
 
@@ -87,7 +86,7 @@ The public site uses the mock planner only (`Planner` in `src/core/planner.ts`).
 
 ## Eval suite
 
-Gold cases cover execute, escalate, refuse, and ask, including the role-limit boundary and the A10288 role switch. `npm test` runs them. **Re-run evals** on the Evaluation page runs the same checks in the browser.
+Gold cases cover execute, escalate, refuse, and ask, including the role-limit boundary and the A10288 role switch. `npm test` runs the full set. The Evaluation page explains the standards, the dataset split, and the iteration loop, and shows A10288 as one synthetic example. It does not list every case.
 
 ## What is not in V1
 

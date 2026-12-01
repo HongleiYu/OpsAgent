@@ -4,7 +4,7 @@ import { REFUND_WINDOW_DAYS } from '../scenarios/orderExceptions/constants';
 import type { AuditEvent, DemoCase, PolicyClause, ProposedAction, ToolCallRecord } from '../core/types';
 import { approvalBinding } from '../core/workflow';
 import { formatDateTime, formatMoney } from './format';
-import { activeStep, type Phase, type SessionState } from './session';
+import type { Phase, RunSlot } from './session';
 
 export interface PolicyView {
   clauseId: string;
@@ -93,6 +93,7 @@ export interface SessionView {
   customerRequest: string;
   records: RecordsView;
   policies: PolicyView[];
+  retrievedPolicies: PolicyView[];
   decision: DecisionView;
   preview: PreviewView;
   confirmation: {
@@ -107,18 +108,6 @@ export interface SessionView {
   trace: TraceRow[];
   audit: AuditRow[];
   workflowLabel: string | null;
-  step: number | null;
-  stepTitle: string | null;
-  stepDetail: string | null;
-}
-
-export interface CaseListItem {
-  id: string;
-  orderId: string | null;
-  orderLabel: string;
-  exceptionLabel: string;
-  amountLabel: string | null;
-  summary: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -130,22 +119,6 @@ function caseAmount(demoCase: DemoCase): number | null {
   const world = demoCase.world as { orders?: Array<{ total_eur?: number }> };
   const amount = world.orders?.[0]?.total_eur;
   return typeof amount === 'number' && (world.orders?.length ?? 0) > 0 ? amount : null;
-}
-
-export function presentCases(locale: LocaleId): CaseListItem[] {
-  const m = messagesFor(locale);
-  const scenario = demoRegistry.getScenario(DEMO_BUSINESS_ID, DEMO_SCENARIO_ID);
-  return scenario.demoCases.map((item) => {
-    const amount = caseAmount(item);
-    return {
-      id: item.id,
-      orderId: item.ticket.orderId,
-      orderLabel: item.ticket.orderId ?? m.scene.noOrder,
-      exceptionLabel: m.exception[item.exceptionKind],
-      amountLabel: amount === null ? m.cases.amountUnknown : formatMoney(amount, locale),
-      summary: pick(item.locales.blurb, locale),
-    };
-  });
 }
 
 function roleTitle(roleId: string, m: Messages): string {
@@ -249,35 +222,32 @@ function formatParameters(input: unknown, locale: LocaleId, m: Messages): string
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-function stepCopy(step: number | null, m: Messages): { title: string | null; detail: string | null } {
-  if (step === 1) return { title: m.steps.execute.title, detail: m.steps.execute.detail };
-  if (step === 2) return { title: m.steps.escalate.title, detail: m.steps.escalate.detail };
-  if (step === 3) return { title: m.steps.lead.title, detail: m.steps.lead.detail };
-  if (step === 4) return { title: m.steps.refuse.title, detail: m.steps.refuse.detail };
-  if (step === 5) return { title: m.steps.review.title, detail: m.steps.review.detail };
-  return { title: null, detail: null };
-}
-
-export function presentSession(state: SessionState, locale: LocaleId): SessionView {
+export function presentRun(
+  caseId: string,
+  roleId: string,
+  slot: RunSlot,
+  locale: LocaleId,
+  visible?: { nodes: ReadonlySet<string>; audit: (event: AuditEvent) => boolean },
+): SessionView {
   const m = messagesFor(locale);
   const business = demoRegistry.getBusiness(DEMO_BUSINESS_ID);
   const scenario = demoRegistry.getScenario(DEMO_BUSINESS_ID, DEMO_SCENARIO_ID);
-  const selected = scenario.demoCases.find((item) => item.id === state.caseId) ?? scenario.demoCases[0];
-  const role = business.roles.find((item) => item.id === state.roleId) ?? business.roles[0];
+  const selected = scenario.demoCases.find((item) => item.id === caseId) ?? scenario.demoCases[0];
+  const role = business.roles.find((item) => item.id === roleId) ?? business.roles[0];
   const actor = business.actors.find((item) => item.roleId === role.id);
   const orderId = selected?.ticket.orderId ?? null;
   const orderLabel = orderId ?? m.scene.noOrder;
   const limit = typeof role.limits.refund_limit_eur === 'number' ? role.limits.refund_limit_eur : null;
   const limitLabel = limit === null ? '' : formatMoney(limit, locale, 'whole');
-  const tools = relevantTools(state.tools, orderId);
-  const audit = relevantAudit(state.audit, orderId);
+  const tools = relevantTools(slot.tools, orderId);
+  const audit = relevantAudit(slot.audit, orderId).filter((event) => (visible ? visible.audit(event) : true));
   const order = lastOutput(tools, 'get_order');
   const payment = lastOutput(tools, 'get_payment');
   const amountNumber =
     typeof payment?.duplicate === 'object' && payment.duplicate && typeof (payment.duplicate as { amount_eur?: unknown }).amount_eur === 'number'
       ? (payment.duplicate as { amount_eur: number }).amount_eur
-      : typeof asRecord(state.proposal?.input)?.amount_eur === 'number'
-        ? (asRecord(state.proposal?.input)?.amount_eur as number)
+      : typeof asRecord(slot.proposal?.input)?.amount_eur === 'number'
+        ? (asRecord(slot.proposal?.input)?.amount_eur as number)
         : caseAmount(selected);
   const amountLabel = typeof amountNumber === 'number' ? formatMoney(amountNumber, locale) : null;
   const roleName = roleTitle(role.id, m);
@@ -288,25 +258,24 @@ export function presentSession(state: SessionState, locale: LocaleId): SessionVi
     role: roleName,
     days: typeof order?.days_since_delivery === 'number' ? order.days_since_delivery : REFUND_WINDOW_DAYS,
   };
-  const ruleId = state.result?.ruleId ?? state.workflow?.ruleId;
-  const pending = state.phase === 'awaiting_confirmation' && state.proposal !== null;
+  const ruleId = slot.result?.ruleId ?? slot.workflow?.ruleId;
+  const pending = slot.phase === 'awaiting_confirmation' && slot.proposal !== null;
   const citations =
-    state.result && state.result.citations.length > 0
-      ? state.result.citations
-      : state.proposal && state.proposal.citations.length > 0
-        ? state.proposal.citations
+    slot.result && slot.result.citations.length > 0
+      ? slot.result.citations
+      : slot.proposal && slot.proposal.citations.length > 0
+        ? slot.proposal.citations
         : (audit.find((event) => event.kind === 'policy_retrieval')?.citations ?? []);
   const policies = citations.map((clause) => policyView(clause, locale, m));
-  const records = buildRecords(state.phase, order, payment, orderId, selected, locale, m);
-  const decision = buildDecision(state.phase, pending, state.result?.decision ?? null, ruleId, m, vars);
-  const preview = buildPreview(tools, pending, state.result?.decision, orderLabel, amountLabel, ruleId, decision.reason, locale, m);
-  const confirmation = pending && state.proposal ? buildConfirmation(state.proposal, orderLabel, locale, m, ruleId, vars) : null;
-  const result = buildResult(state, tools, orderId, orderLabel, amountLabel, locale, m, roleName);
-  const step = activeStep(state);
-  const copy = stepCopy(step, m);
-  const workflowLabel = state.workflow
-    ? `${m.workflowStatus[state.workflow.status]} · ${state.workflow.node}`
-    : null;
+  const retrievedPolicies = (slot.audit.find((event) => event.kind === 'policy_retrieval')?.citations ?? []).map((clause) =>
+    policyView(clause, locale, m),
+  );
+  const records = buildRecords(slot.phase, order, payment, orderId, selected, locale, m);
+  const decision = buildDecision(slot.phase, pending, slot.result?.decision ?? null, ruleId, m, vars);
+  const preview = buildPreview(tools, pending, slot.result?.decision, orderLabel, amountLabel, ruleId, decision.reason, locale, m);
+  const confirmation = pending && slot.proposal ? buildConfirmation(slot.proposal, orderLabel, locale, m, ruleId, vars) : null;
+  const result = buildResult(slot, tools, orderId, orderLabel, amountLabel, locale, m, roleName);
+  const workflowLabel = workflowText(slot, m);
 
   return {
     caseId: selected.id,
@@ -322,12 +291,13 @@ export function presentSession(state: SessionState, locale: LocaleId): SessionVi
     customerRequest: pick(selected.locales.employeeMessage, locale),
     records,
     policies,
+    retrievedPolicies,
     decision,
     preview,
     confirmation,
     result,
-    trace: state.trace
-      .filter((event) => event.step !== 'transition')
+    trace: slot.trace
+      .filter((event) => event.step !== 'transition' && (!visible || visible.nodes.has(event.node)))
       .map((event) => ({
         id: event.id,
         node: event.node,
@@ -336,10 +306,14 @@ export function presentSession(state: SessionState, locale: LocaleId): SessionVi
       })),
     audit: audit.map((event) => auditRow(event, locale, m, roleName)),
     workflowLabel,
-    step,
-    stepTitle: copy.title,
-    stepDetail: copy.detail,
   };
+}
+
+function workflowText(slot: RunSlot, m: Messages): string | null {
+  if (slot.phase === 'running') return m.workflowStatus.running;
+  if (slot.phase === 'awaiting_confirmation') return m.workflowStatus.awaiting_confirmation;
+  if (slot.phase === 'done') return slot.workflow ? m.workflowStatus[slot.workflow.status] : m.workflowStatus.completed;
+  return null;
 }
 
 function buildRecords(
@@ -487,7 +461,7 @@ function buildConfirmation(
 }
 
 function buildResult(
-  state: SessionState,
+  slot: RunSlot,
   tools: ToolCallRecord[],
   orderId: string | null,
   orderLabel: string,
@@ -496,11 +470,11 @@ function buildResult(
   m: Messages,
   roleName: string,
 ): ResultView {
-  if (state.error) return { state: 'error', detail: m.workspace.error, hint: '' };
-  if (state.phase === 'awaiting_confirmation') return { state: 'pending', detail: m.decision.pending, hint: '' };
-  if (state.phase === 'running') return { state: 'working', detail: m.workspace.working, hint: '' };
-  if (!state.result) return { state: 'empty', detail: '', hint: '' };
-  const decision = state.result.decision;
+  if (slot.error) return { state: 'error', detail: m.workspace.error, hint: '' };
+  if (slot.phase === 'awaiting_confirmation') return { state: 'pending', detail: m.decision.pending, hint: '' };
+  if (slot.phase === 'running') return { state: 'working', detail: m.workspace.working, hint: '' };
+  if (!slot.result) return { state: 'empty', detail: '', hint: '' };
+  const decision = slot.result.decision;
   const refund = asRecord([...tools].reverse().find((call) => call.tool === 'issue_refund' && call.ok)?.output);
   const ticket = asRecord([...tools].reverse().find((call) => call.tool === 'create_ticket' && call.ok)?.output);
   const amount = typeof refund?.amount_eur === 'number' ? formatMoney(refund.amount_eur, locale) : amountLabel ?? '';
@@ -543,7 +517,7 @@ function traceLabel(
   if (step === 'timeout_query') return fill(m.audit.timeout, { tool: toolName });
   if (step === 'precheck') return fill(ok === false ? m.audit.precheckBad : m.audit.precheckOk, { tool: toolName });
   if (step === 'recheck') return fill(ok === false ? m.audit.recheckBad : m.audit.recheckOk, { tool: toolName });
-  if (step === 'confirm') return fill(m.audit.confirmOk, { name: '', tool: toolName }).replace('  ', ' ').trim();
+  if (step === 'confirm') return `${toolName} · ${m.tools.confirmed}`;
   if (step === 'tool') return `${toolName} · ${ok === false ? m.tools.error : m.tools.ok}`;
   return node;
 }

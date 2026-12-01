@@ -1,20 +1,9 @@
 import type { AuditEvent, ProposedAction, RunResult, ToolCallRecord, TraceEvent, WorkflowSnapshot } from '../core/types';
-
-export const GUIDED_STEPS = [
-  { n: 1, key: 'execute', caseId: 'dup-36', roleId: 'agent' },
-  { n: 2, key: 'escalate', caseId: 'dup-128', roleId: 'agent' },
-  { n: 3, key: 'lead', caseId: 'dup-128', roleId: 'lead' },
-  { n: 4, key: 'refuse', caseId: 'already-refunded', roleId: 'agent' },
-  { n: 5, key: 'review', caseId: null, roleId: null },
-] as const;
-
-export type GuidedStep = (typeof GUIDED_STEPS)[number];
+import { findStep, isSceneId, type RoleSlot, type SceneId } from './guide';
 
 export type Phase = 'idle' | 'running' | 'awaiting_confirmation' | 'done';
 
-export interface SessionState {
-  caseId: string;
-  roleId: string;
+export interface RunSlot {
   phase: Phase;
   tools: ToolCallRecord[];
   audit: AuditEvent[];
@@ -23,144 +12,162 @@ export interface SessionState {
   result: RunResult | null;
   proposal: ProposedAction | null;
   error: boolean;
-  focusStep: number | null;
-  inspectorTab: 'trace' | 'audit';
-  inspectorOpen: boolean;
+}
+
+export interface SessionState {
+  sceneId: SceneId;
+  cursor: string;
+  nudge: boolean;
+  typed: Record<string, string>;
+  agent: RunSlot;
+  lead: RunSlot;
 }
 
 export type SessionAction =
-  | { type: 'selectCase'; caseId: string }
-  | { type: 'selectRole'; roleId: string }
-  | { type: 'applyStep'; step: GuidedStep }
+  | { type: 'selectScene'; sceneId: string }
+  | { type: 'advance'; stepId: string; typed?: string }
+  | { type: 'nudge' }
   | { type: 'reset' }
   | { type: 'restart' }
-  | { type: 'start' }
-  | { type: 'tool'; record: ToolCallRecord }
-  | { type: 'audit'; event: AuditEvent }
-  | { type: 'trace'; event: TraceEvent }
-  | { type: 'workflow'; workflow: WorkflowSnapshot }
-  | { type: 'proposal'; proposal: ProposedAction }
-  | { type: 'confirmSent' }
-  | { type: 'finish'; result: RunResult }
-  | { type: 'fail' }
-  | { type: 'inspector'; tab?: 'trace' | 'audit'; open?: boolean };
+  | { type: 'tool'; roleId: RoleSlot; record: ToolCallRecord }
+  | { type: 'audit'; roleId: RoleSlot; event: AuditEvent }
+  | { type: 'trace'; roleId: RoleSlot; event: TraceEvent }
+  | { type: 'workflow'; roleId: RoleSlot; workflow: WorkflowSnapshot }
+  | { type: 'proposal'; roleId: RoleSlot; proposal: ProposedAction }
+  | { type: 'finish'; roleId: RoleSlot; result: RunResult }
+  | { type: 'fail'; roleId: RoleSlot };
+
+export function emptySlot(): RunSlot {
+  return {
+    phase: 'idle',
+    tools: [],
+    audit: [],
+    trace: [],
+    workflow: null,
+    result: null,
+    proposal: null,
+    error: false,
+  };
+}
+
+function runningSlot(): RunSlot {
+  return { ...emptySlot(), phase: 'running' };
+}
+
+function initialFor(sceneId: SceneId): SessionState {
+  return {
+    sceneId,
+    cursor: 'intro',
+    nudge: false,
+    typed: {},
+    agent: emptySlot(),
+    lead: emptySlot(),
+  };
+}
 
 export function initialSession(): SessionState {
-  return {
-    caseId: 'dup-36',
-    roleId: 'agent',
-    phase: 'idle',
-    tools: [],
-    audit: [],
-    trace: [],
-    workflow: null,
-    result: null,
-    proposal: null,
-    error: false,
-    focusStep: null,
-    inspectorTab: 'trace',
-    inspectorOpen: false,
-  };
+  return initialFor('withinLimit');
 }
 
-export function isBusy(state: SessionState): boolean {
-  return state.phase === 'running' || state.phase === 'awaiting_confirmation';
+export function isRunning(state: SessionState): boolean {
+  return state.agent.phase === 'running' || state.lead.phase === 'running';
 }
 
-function cleared(state: SessionState): SessionState {
-  return {
-    ...state,
-    phase: 'idle',
-    tools: [],
-    audit: [],
-    trace: [],
-    workflow: null,
-    result: null,
-    proposal: null,
-    error: false,
-  };
+function slotOf(state: SessionState, role: RoleSlot): RunSlot {
+  return role === 'lead' ? state.lead : state.agent;
 }
 
-function live(state: SessionState): boolean {
-  return state.phase === 'running' || state.phase === 'awaiting_confirmation';
+function put(state: SessionState, role: RoleSlot, slot: RunSlot): SessionState {
+  return role === 'lead' ? { ...state, lead: slot } : { ...state, agent: slot };
 }
 
-export function reduceSession(state: SessionState, action: SessionAction, knownCaseIds: readonly string[]): SessionState {
+function live(slot: RunSlot): boolean {
+  return slot.phase === 'running' || slot.phase === 'awaiting_confirmation';
+}
+
+export function canAdvance(state: SessionState, stepId: string): boolean {
+  const step = findStep(state.sceneId, stepId);
+  const current = findStep(state.sceneId, state.cursor);
+  if (!step || !current || !current.next.includes(stepId)) return false;
+  const slot = slotOf(state, step.role);
+  if (slot.phase === 'running') return false;
+  if (step.effect === 'start') return slot.phase === 'idle';
+  if (step.effect === 'approve' || step.effect === 'reject') {
+    return slot.phase === 'awaiting_confirmation' && slot.proposal !== null;
+  }
+  if (step.effect === 'switch-lead') return state.agent.phase === 'done' && state.lead.phase === 'idle';
+  return slot.phase === 'done' || slot.phase === 'awaiting_confirmation';
+}
+
+export function reduceSession(state: SessionState, action: SessionAction): SessionState {
   switch (action.type) {
-    case 'selectCase':
-      if (!knownCaseIds.includes(action.caseId) || action.caseId === state.caseId) return state;
-      return { ...cleared(state), caseId: action.caseId, focusStep: null };
-    case 'selectRole':
-      if (action.roleId === state.roleId) return state;
-      return { ...cleared(state), roleId: action.roleId, focusStep: null };
-    case 'applyStep':
-      if (action.step.n === 5) {
-        return { ...state, focusStep: 5, inspectorTab: 'audit', inspectorOpen: true };
+    case 'selectScene': {
+      if (!isSceneId(action.sceneId) || action.sceneId === state.sceneId) return state;
+      return initialFor(action.sceneId);
+    }
+    case 'advance': {
+      const step = findStep(state.sceneId, action.stepId);
+      if (!step || !canAdvance(state, action.stepId)) return state;
+      const typed = action.typed ? { ...state.typed, [action.stepId]: action.typed } : state.typed;
+      const base: SessionState = { ...state, cursor: step.id, nudge: false, typed };
+      if (step.effect === 'start') return put(base, step.role, runningSlot());
+      if (step.effect === 'switch-lead') return put(base, 'lead', emptySlot());
+      if (step.effect === 'approve' || step.effect === 'reject') {
+        const slot = slotOf(base, step.role);
+        return put(base, step.role, { ...slot, proposal: null, phase: 'running' });
       }
-      if (!action.step.caseId || !action.step.roleId) return state;
-      return {
-        ...cleared(state),
-        caseId: action.step.caseId,
-        roleId: action.step.roleId,
-        focusStep: null,
-        inspectorTab: 'trace',
-        inspectorOpen: false,
-      };
+      return base;
+    }
+    case 'nudge':
+      return { ...state, nudge: true };
     case 'reset':
-      return cleared(state);
+      return initialFor(state.sceneId);
     case 'restart':
       return initialSession();
-    case 'start':
-      return { ...cleared(state), phase: 'running' };
     case 'tool':
-      if (!live(state)) return state;
-      return { ...state, tools: [...state.tools, action.record] };
     case 'audit':
-      if (!live(state)) return state;
-      return { ...state, audit: [...state.audit, action.event] };
     case 'trace':
-      if (!live(state)) return state;
-      return { ...state, trace: [...state.trace, action.event] };
     case 'workflow':
-      if (!live(state)) return state;
-      return {
-        ...state,
-        workflow: action.workflow,
-        phase: action.workflow.status === 'awaiting_confirmation' ? 'awaiting_confirmation' : state.phase,
-      };
     case 'proposal':
-      if (!live(state)) return state;
-      return { ...state, proposal: action.proposal, phase: 'awaiting_confirmation' };
-    case 'confirmSent':
-      return { ...state, proposal: null, phase: 'running' };
     case 'finish':
-      if (state.phase === 'idle') return state;
-      return {
-        ...state,
-        phase: 'done',
-        error: false,
-        proposal: null,
-        result: action.result,
-        tools: action.result.calls,
-        audit: action.result.audit,
-        trace: action.result.trace ?? [],
-        workflow: action.result.workflow ?? state.workflow,
-      };
     case 'fail':
-      return { ...state, phase: 'done', error: true, proposal: null };
-    case 'inspector':
-      return {
-        ...state,
-        inspectorTab: action.tab ?? state.inspectorTab,
-        inspectorOpen: action.open ?? state.inspectorOpen,
-      };
+      return reduceRun(state, action);
     default:
       return state;
   }
 }
 
-export function activeStep(state: SessionState): number | null {
-  if (state.focusStep === 5) return 5;
-  const match = GUIDED_STEPS.find((step) => step.caseId === state.caseId && step.roleId === state.roleId);
-  return match ? match.n : null;
+function reduceRun(state: SessionState, action: Exclude<SessionAction, { type: 'selectScene' } | { type: 'advance' } | { type: 'nudge' } | { type: 'reset' } | { type: 'restart' }>): SessionState {
+  const role = action.roleId;
+  const slot = slotOf(state, role);
+  if (action.type === 'finish') {
+    if (slot.phase === 'idle') return state;
+    return put(state, role, {
+      phase: 'done',
+      error: false,
+      proposal: null,
+      result: action.result,
+      tools: action.result.calls,
+      audit: action.result.audit,
+      trace: action.result.trace ?? [],
+      workflow: action.result.workflow ?? slot.workflow,
+    });
+  }
+  if (action.type === 'fail') {
+    if (slot.phase === 'idle') return state;
+    return put(state, role, { ...slot, phase: 'done', error: true, proposal: null });
+  }
+  if (!live(slot)) return state;
+  if (action.type === 'tool') return put(state, role, { ...slot, tools: [...slot.tools, action.record] });
+  if (action.type === 'audit') return put(state, role, { ...slot, audit: [...slot.audit, action.event] });
+  if (action.type === 'trace') return put(state, role, { ...slot, trace: [...slot.trace, action.event] });
+  if (action.type === 'workflow') {
+    const awaiting = action.workflow.status === 'awaiting_confirmation' && slot.proposal !== null;
+    return put(state, role, {
+      ...slot,
+      workflow: action.workflow,
+      phase: awaiting ? 'awaiting_confirmation' : slot.phase,
+    });
+  }
+  return put(state, role, { ...slot, proposal: action.proposal, phase: 'awaiting_confirmation' });
 }

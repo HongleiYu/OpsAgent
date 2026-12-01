@@ -2,51 +2,70 @@ import { demoMarketplace } from '../config/demoMarketplace';
 import { PLATFORM_DEFAULTS } from '../core/platform';
 import { orderExceptionWorkflow } from '../scenarios/orderExceptions/machine';
 import { orderExceptions } from '../scenarios/orderExceptions/pack';
-import type { Messages } from '../locales';
 import { useI18n } from './i18n';
-
-function nodeText(id: string, m: Messages): string {
-  if (id in m.architecture.nodes) return m.architecture.nodes[id as keyof Messages['architecture']['nodes']];
-  return id;
-}
 
 export function ArchitecturePage() {
   const { m } = useI18n();
+  const arch = m.architecture;
   return (
-    <article className="prose" data-testid="page-architecture">
-      <h1>{m.architecture.title}</h1>
-      <p className="lede">{m.architecture.lede}</p>
-      <div className="layer-row">
-        <section>
-          <p className="kicker">{m.architecture.coreKicker}</p>
-          <h2>{m.architecture.coreTitle}</h2>
-          <p>{m.architecture.coreBody}</p>
-        </section>
-        <section>
-          <p className="kicker">{m.architecture.businessKicker}</p>
-          <h2>{m.architecture.businessTitle}</h2>
-          <p>{m.architecture.businessBody}</p>
-        </section>
-        <section>
-          <p className="kicker">{m.architecture.scenarioKicker}</p>
-          <h2>{m.architecture.scenarioTitle}</h2>
-          <p>{m.architecture.scenarioBody}</p>
-        </section>
-      </div>
+    <article className="prose architecture-page" data-testid="page-architecture">
+      <h1>{arch.title}</h1>
+      <p className="lede">{arch.lede}</p>
 
-      <h2>{m.architecture.overlayTitle}</h2>
-      <p>{m.architecture.overlayBody}</p>
-      <dl className="stack">
-        {m.architecture.overlay.map((row) => (
-          <div key={row.name}>
-            <dt>{row.name}</dt>
-            <dd>{row.contains}</dd>
-            <dd>{row.boundary}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="kicker">{m.architecture.versions}</p>
-      <ul className="versions">
+      <h2>{arch.backgroundTitle}</h2>
+      {arch.background.map((paragraph) => (
+        <p key={paragraph}>{paragraph}</p>
+      ))}
+
+      <h2>{arch.diagramTitle}</h2>
+      <p>{arch.diagramCaption}</p>
+      <figure className="diagram" data-testid="architecture-diagram" aria-label={arch.diagramTitle}>
+        <ol className="arch-flow">
+          <li>
+            <strong>{arch.columns.operator}</strong>
+          </li>
+          <li>
+            <strong>{arch.columns.overlay}</strong>
+            <ol className="arch-layers">
+              {arch.layers.map((layer) => (
+                <li key={layer.name}>
+                  <strong>{layer.name}</strong>
+                  <span>{layer.detail}</span>
+                </li>
+              ))}
+            </ol>
+          </li>
+          <li>
+            <strong>{arch.columns.machine}</strong>
+          </li>
+          <li className="arch-split">
+            <div>
+              <strong>{arch.columns.retrieval}</strong>
+              <span>{arch.columns.retrievalDetail}</span>
+            </div>
+            <div>
+              <strong>{arch.columns.rules}</strong>
+              <span>{arch.columns.rulesDetail}</span>
+            </div>
+          </li>
+          <li>
+            <strong>{arch.columns.action}</strong>
+            <span>{arch.columns.actionDetail}</span>
+          </li>
+          <li>
+            <strong>{arch.columns.stores}</strong>
+            <ol className="arch-layers arch-stores">
+              {arch.stores.map((store) => (
+                <li key={store.name}>
+                  <strong>{store.name}</strong>
+                  <span>{store.detail}</span>
+                </li>
+              ))}
+            </ol>
+          </li>
+        </ol>
+      </figure>
+      <ul className="versions" data-testid="pinned-versions">
         <li>
           {PLATFORM_DEFAULTS.id} {PLATFORM_DEFAULTS.version}
         </li>
@@ -61,56 +80,59 @@ export function ArchitecturePage() {
         </li>
       </ul>
 
-      <h2>{m.architecture.workflowTitle}</h2>
-      <p>{m.architecture.workflowBody}</p>
-      <h3>{m.architecture.nodeIntro}</h3>
-      <ol className="node-list">
-        {orderExceptionWorkflow.nodes.map((node) => (
-          <li key={node.id}>
-            <code>{node.id}</code>
-            <span>{nodeText(node.id, m)}</span>
-          </li>
-        ))}
-      </ol>
+      <h2>{arch.decisionTitle}</h2>
+      <p>{arch.decisionCaption}</p>
+      <figure data-testid="flow-decision" aria-label={arch.decisionTitle}>
+        <ol className="flow">
+          {arch.decisionSteps.map((step, index) => (
+            <li key={step.name}>
+              <span className="flow-index">{index + 1}</span>
+              <strong>{step.name}</strong>
+              <span>{step.detail}</span>
+            </li>
+          ))}
+        </ol>
+        <ul className="branches">
+          {arch.branches.map((branch) => (
+            <li key={branch.name}>
+              <strong>{branch.name}</strong>
+              <span>{branch.detail}</span>
+            </li>
+          ))}
+        </ul>
+      </figure>
 
-      <h2>{m.architecture.rulesTitle}</h2>
-      <p>{m.architecture.rulesBody}</p>
-      <h2>{m.architecture.safetyTitle}</h2>
-      <ol>
-        {m.architecture.safety.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-      <h2>{m.architecture.storesTitle}</h2>
-      <p>{m.architecture.storesBody}</p>
-      <h2>{m.architecture.hostingTitle}</h2>
-      <p>{m.architecture.hostingBody}</p>
+      <h2>{arch.safetyTitle}</h2>
+      <p>{arch.safetyCaption}</p>
+      <figure data-testid="flow-safety" aria-label={arch.safetyTitle}>
+        <ol className="flow">
+          {arch.safety.map((step, index) => (
+            <li key={step.name}>
+              <span className="flow-index">{index + 1}</span>
+              <strong>{step.name}</strong>
+              <span>{step.detail}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="mono" data-testid="safety-nodes">
+          precheck_refund → confirm_refund → recheck_refund → refund_duplicate
+        </p>
+      </figure>
 
-      <h2>{m.architecture.laterTitle}</h2>
-      <p className="notice">{m.architecture.laterNote}</p>
-      <dl className="stack">
-        {m.architecture.later.map((row) => (
-          <div key={row.name}>
-            <dt>{row.name}</dt>
-            <dd>{row.use}</dd>
-          </div>
+      <h2>{arch.pointsTitle}</h2>
+      <div data-testid="tech-points">
+        {arch.points.map((point) => (
+          <section key={point.title}>
+            <h3>{point.title}</h3>
+            <p>{point.body}</p>
+          </section>
         ))}
-      </dl>
+      </div>
 
-      <h2>{m.architecture.profileTitle}</h2>
-      <p>{m.architecture.profileBody}</p>
-      <h3>{m.architecture.exampleTitle}</h3>
-      <pre>{m.architecture.example}</pre>
-      <h2>{m.architecture.roadmapTitle}</h2>
-      <dl className="stack">
-        {m.architecture.roadmap.map((row) => (
-          <div key={row.phase}>
-            <dt>{row.phase}</dt>
-            <dd>{row.delivery}</dd>
-            <dd>{row.check}</dd>
-          </div>
-        ))}
-      </dl>
+      <aside data-testid="later-note">
+        <h2>{arch.laterTitle}</h2>
+        <p className="notice">{arch.laterBody}</p>
+      </aside>
     </article>
   );
 }
