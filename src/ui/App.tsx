@@ -6,11 +6,11 @@ import { messagesFor, readStoredLocale, writeStoredLocale, type LocaleId } from 
 import { ArchitecturePage } from './ArchitecturePage';
 import { DemoScreen } from './DemoScreen';
 import { EvaluationPage } from './EvaluationPage';
+import { findStep, sceneById, type RoleSlot } from './guide';
 import { I18nProvider } from './i18n';
+import { matchAdvance } from './guide';
 import { currentHash, pageHref, parseHash, type PageId } from './router';
-import { initialSession, isBusy, reduceSession, type SessionAction } from './session';
-
-const caseIds = demoRegistry.getScenario(DEMO_BUSINESS_ID, DEMO_SCENARIO_ID).demoCases.map((item) => item.id);
+import { canAdvance, initialSession, reduceSession, type SessionAction } from './session';
 
 export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
   const initialLocale = props.initialLocale;
@@ -18,7 +18,7 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
   const [locale, setLocale] = useState<LocaleId>(initialLocale ?? readStoredLocale());
   const [page, setPage] = useState<PageId>(initialPage ?? parseHash(currentHash()));
   const [session, dispatch] = useReducer(
-    (state: ReturnType<typeof initialSession>, action: SessionAction) => reduceSession(state, action, caseIds),
+    (state: ReturnType<typeof initialSession>, action: SessionAction) => reduceSession(state, action),
     undefined,
     initialSession,
   );
@@ -73,18 +73,19 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
     resolve?.('rejected');
   }
 
-  async function onRun() {
-    if (isBusy(session)) return;
-    const selected = demoRegistry.getScenario(DEMO_BUSINESS_ID, DEMO_SCENARIO_ID).demoCases.find((item) => item.id === session.caseId);
+  async function execute(roleId: RoleSlot) {
+    const scene = sceneById(session.sceneId);
+    const selected = scene
+      ? demoRegistry.getScenario(DEMO_BUSINESS_ID, DEMO_SCENARIO_ID).demoCases.find((item) => item.id === scene.caseId)
+      : undefined;
     if (!selected) return;
     const gen = ++runGen.current;
-    dispatch({ type: 'start' });
     try {
       const result = await runCase({
         registry: demoRegistry,
         businessId: DEMO_BUSINESS_ID,
         scenarioId: DEMO_SCENARIO_ID,
-        roleId: session.roleId,
+        roleId,
         ticket: selected.ticket,
         world: selected.world,
         confirmation: {
@@ -95,31 +96,53 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
                 return;
               }
               confirmRef.current = resolve;
-              dispatch({ type: 'proposal', proposal });
+              dispatch({ type: 'proposal', roleId, proposal });
             });
           },
         },
         onEvent(event) {
           if (runGen.current !== gen) return;
-          if (event.type === 'tool' && event.record) dispatch({ type: 'tool', record: event.record });
-          if (event.type === 'audit' && event.event) dispatch({ type: 'audit', event: event.event });
-          if (event.type === 'trace' && event.trace) dispatch({ type: 'trace', event: event.trace });
-          if (event.type === 'workflow' && event.workflow) dispatch({ type: 'workflow', workflow: event.workflow });
+          if (event.type === 'tool' && event.record) dispatch({ type: 'tool', roleId, record: event.record });
+          if (event.type === 'audit' && event.event) dispatch({ type: 'audit', roleId, event: event.event });
+          if (event.type === 'trace' && event.trace) dispatch({ type: 'trace', roleId, event: event.trace });
+          if (event.type === 'workflow' && event.workflow) dispatch({ type: 'workflow', roleId, workflow: event.workflow });
         },
       });
       if (runGen.current !== gen) return;
-      dispatch({ type: 'finish', result });
+      dispatch({ type: 'finish', roleId, result });
     } catch {
       if (runGen.current !== gen) return;
-      dispatch({ type: 'fail' });
+      dispatch({ type: 'fail', roleId });
     }
   }
 
   function answer(value: 'approved' | 'rejected') {
     const resolve = confirmRef.current;
     confirmRef.current = null;
-    dispatch({ type: 'confirmSent' });
     resolve?.(value);
+  }
+
+  function onAdvance(stepId: string, typed?: string) {
+    const step = findStep(session.sceneId, stepId);
+    if (!step || !canAdvance(session, stepId)) return;
+    dispatch({ type: 'advance', stepId, typed });
+    if (step.effect === 'approve') answer('approved');
+    else if (step.effect === 'reject') answer('rejected');
+    else if (step.effect === 'start') void execute(step.role);
+  }
+
+  function onType(text: string) {
+    const current = findStep(session.sceneId, session.cursor);
+    const options = (current?.next ?? [])
+      .map((id) => findStep(session.sceneId, id))
+      .filter((step): step is NonNullable<typeof step> => Boolean(step))
+      .filter((step) => canAdvance(session, step.id));
+    const matched = matchAdvance(text, options);
+    if (!matched) {
+      if (text.trim()) dispatch({ type: 'nudge' });
+      return;
+    }
+    onAdvance(matched.id, text);
   }
 
   return (
@@ -174,24 +197,16 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
           {page === 'demo' ? (
             <DemoScreen
               state={session}
-              onSelectCase={(caseId) => {
-                if (!isBusy(session)) dispatch({ type: 'selectCase', caseId });
+              onSelectScene={(sceneId) => {
+                abandon();
+                dispatch({ type: 'selectScene', sceneId });
               }}
-              onSelectRole={(roleId) => {
-                if (!isBusy(session)) dispatch({ type: 'selectRole', roleId });
-              }}
-              onStep={(step) => {
-                if (!isBusy(session)) dispatch({ type: 'applyStep', step });
-              }}
-              onRun={() => void onRun()}
+              onAdvance={onAdvance}
+              onType={onType}
               onReset={() => {
                 abandon();
                 dispatch({ type: 'reset' });
               }}
-              onApprove={() => answer('approved')}
-              onReject={() => answer('rejected')}
-              onInspector={(tab, open) => dispatch({ type: 'inspector', tab, open })}
-              onOpenEvaluation={() => go('evaluation')}
             />
           ) : null}
           {page === 'architecture' ? <ArchitecturePage /> : null}

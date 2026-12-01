@@ -1,13 +1,9 @@
 import type { EvalCaseResult } from '../eval/runSuite';
-import { pick, type LocaleId } from '../locales';
+import { fill, pick } from '../locales';
 import { localizeCheck } from './evalText';
 import { useI18n } from './i18n';
 
-function roleLabel(roleId: string, agent: string, lead: string): string {
-  if (roleId === 'agent') return agent;
-  if (roleId === 'lead') return lead;
-  return roleId;
-}
+const EXAMPLE_ORDER = ['esc-agent-128', 'exec-lead-128'] as const;
 
 function decisionLabel(kind: string, labels: Record<string, string>): string {
   return labels[kind] ?? kind;
@@ -23,7 +19,6 @@ export function EvaluationPage({
   onRerun: () => void;
 }) {
   const { locale, m } = useI18n();
-  const passed = results.filter((item) => item.pass).length;
   const labels: Record<string, string> = {
     execute: m.decision.execute,
     escalate: m.decision.escalate,
@@ -31,105 +26,118 @@ export function EvaluationPage({
     ask: m.decision.ask,
     cancelled: m.decision.cancelled,
   };
-  let summary = m.eval.idle;
-  if (status === 'running') summary = m.eval.running;
-  else if (status === 'error') summary = m.eval.error;
-  else if (status === 'done') summary = m.eval.summary.replace('{{passed}}', String(passed)).replace('{{total}}', String(results.length));
+  const sample = EXAMPLE_ORDER.flatMap((id) => {
+    const item = results.find((result) => result.evalCase.id === id);
+    return item ? [item] : [];
+  });
+  const passed = sample.filter((item) => item.pass).length;
+  let sampleStatus = m.eval.sampleIdle;
+  if (status === 'running') sampleStatus = m.eval.running;
+  else if (status === 'error') sampleStatus = m.eval.error;
+  else if (status === 'done') sampleStatus = fill(m.eval.sampleSummary, { passed: String(passed), total: String(sample.length) });
 
   return (
     <article className="prose eval-page" data-testid="page-evaluation">
       <h1>{m.eval.title}</h1>
       <p className="lede">{m.eval.lede}</p>
-      <div className="panel-bar">
-        <p data-testid="eval-summary">{summary}</p>
-        <button type="button" data-testid="rerun-evals" onClick={onRerun} disabled={status === 'running'}>
-          {m.eval.rerun}
-        </button>
-      </div>
-      <div className="eval-list">
-        {results.map((item) => (
-          <EvalRow key={item.evalCase.id} item={item} locale={locale} labels={labels} roleAgent={m.roles.agent} roleLead={m.roles.lead} />
-        ))}
-      </div>
-    </article>
-  );
-}
 
-function EvalRow({
-  item,
-  locale,
-  labels,
-  roleAgent,
-  roleLead,
-}: {
-  item: EvalCaseResult;
-  locale: LocaleId;
-  labels: Record<string, string>;
-  roleAgent: string;
-  roleLead: string;
-}) {
-  const { m } = useI18n();
-  const title = item.evalCase.locales ? pick(item.evalCase.locales.title, locale) : item.evalCase.title;
-  const description = item.evalCase.locales ? pick(item.evalCase.locales.description, locale) : item.evalCase.description;
-  const failed = item.checks.filter((check) => !check.pass).map((check) => localizeCheck(check, m));
-  return (
-    <article className={item.pass ? 'eval-row pass-row' : 'eval-row fail-row'} data-testid={`eval-${item.evalCase.id}`} data-pass={item.pass ? 'true' : 'false'}>
-      <header>
-        <h2>{title}</h2>
-        <p className={item.pass ? 'pass' : 'fail'}>{item.pass ? m.eval.pass : m.eval.fail}</p>
-      </header>
-      <p>{description}</p>
-      <dl>
-        <div>
-          <dt>{m.eval.role}</dt>
-          <dd>
-            {roleLabel(item.evalCase.roleId, roleAgent, roleLead)} <code>{item.evalCase.roleId}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{m.eval.expected}</dt>
-          <dd data-decision={item.evalCase.expected.decision}>{decisionLabel(item.evalCase.expected.decision, labels)}</dd>
-        </div>
-        <div>
-          <dt>{m.eval.actual}</dt>
-          <dd data-decision={item.decision}>{decisionLabel(item.decision, labels)}</dd>
-        </div>
-        <div>
-          <dt>{m.checks.rule}</dt>
-          <dd>
-            <code>{item.evalCase.expected.ruleId}</code>
-          </dd>
-        </div>
-      </dl>
-      <h3>{m.eval.assertions}</h3>
-      <ul className="assertions">
-        {item.evalCase.expected.successfulTools.map((tool) => {
-          const ok = item.checks.some((check) => check.name === `called ${tool}` && check.pass);
-          return (
-            <li key={`ok-${tool}`} className={ok ? 'ok' : 'bad'}>
-              {m.eval.allowed} <code>{tool}</code>
-            </li>
-          );
-        })}
-        {item.evalCase.expected.absentTools.map((tool) => {
-          const ok = item.checks.some((check) => check.name === `did not call ${tool}` && check.pass);
-          return (
-            <li key={`no-${tool}`} className={ok ? 'ok' : 'bad'}>
-              {m.eval.blocked} <code>{tool}</code>
-            </li>
-          );
-        })}
-      </ul>
-      <p>{m.eval.cites.replace('{{ids}}', item.evalCase.expected.citationClauseIds.join(', '))}</p>
-      {failed.length > 0 ? (
-        <ul className="fail-list">
-          {failed.map((check) => (
-            <li key={check.name}>
-              {check.name}: {check.detail}
+      <section data-testid="eval-standards">
+        <h2>{m.eval.standardsTitle}</h2>
+        <p>{m.eval.standardsIntro}</p>
+        <ul className="stack-list">
+          {m.eval.standards.map((item) => (
+            <li key={item.name}>
+              <strong>{item.name}</strong> {item.body}
             </li>
           ))}
         </ul>
-      ) : null}
+        <h3>{m.eval.criticalTitle}</h3>
+        <ul>
+          {m.eval.critical.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      </section>
+
+      <section data-testid="eval-splits">
+        <h2>{m.eval.splitsTitle}</h2>
+        <p>{m.eval.splitsIntro}</p>
+        <div className="split-grid">
+          {m.eval.splits.map((split) => (
+            <article key={split.name} data-testid="eval-split">
+              <h3>{split.name}</h3>
+              <p>{split.use}</p>
+              <p className="muted">{split.boundary}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section data-testid="eval-loop">
+        <h2>{m.eval.loopTitle}</h2>
+        <p>{m.eval.loopIntro}</p>
+        <ol className="flow">
+          {m.eval.loop.map((step, index) => (
+            <li key={step.name}>
+              <span className="flow-index">{index + 1}</span>
+              <strong>{step.name}</strong>
+              <span>{step.body}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section data-testid="eval-example">
+        <h2>{m.eval.exampleTitle}</h2>
+        <p>{m.eval.exampleIntro}</p>
+        <h3>{m.eval.specTitle}</h3>
+        <p>{m.eval.specBody}</p>
+        <h3>{m.eval.scoreTitle}</h3>
+        <p>{m.eval.scoreBody}</p>
+        <h3>{m.eval.failureTitle}</h3>
+        <p>{m.eval.failureBody}</p>
+
+        <div className="panel-bar">
+          <p data-testid="eval-sample">{sampleStatus}</p>
+          <button type="button" data-testid="rerun-evals" onClick={onRerun} disabled={status === 'running'}>
+            {m.eval.rerun}
+          </button>
+        </div>
+        <p data-testid="eval-synthetic">{m.eval.sampleNote}</p>
+        <p>{m.eval.notListed}</p>
+        <div className="example-rows">
+          {sample.map((item) => {
+            const title = item.evalCase.locales ? pick(item.evalCase.locales.title, locale) : item.evalCase.title;
+            const failed = item.checks.filter((check) => !check.pass).map((check) => localizeCheck(check, m));
+            const role = item.evalCase.roleId === 'lead' ? m.roles.lead : m.roles.agent;
+            return (
+              <article key={item.evalCase.id} className="eval-example" data-testid={`eval-example-${item.evalCase.id}`} data-pass={item.pass ? 'true' : 'false'}>
+                <header>
+                  <h3>{title}</h3>
+                  <p className={item.pass ? 'pass' : 'fail'}>{item.pass ? m.eval.pass : m.eval.fail}</p>
+                </header>
+                <p>
+                  {m.eval.role} {role}
+                </p>
+                <p>
+                  {m.eval.expected} {decisionLabel(item.evalCase.expected.decision, labels)}
+                  {' · '}
+                  {m.eval.actual} {decisionLabel(item.decision, labels)}
+                </p>
+                {failed.length > 0 ? (
+                  <ul className="fail-list">
+                    {failed.map((check) => (
+                      <li key={check.name}>
+                        {check.name}: {check.detail}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      </section>
     </article>
   );
 }
