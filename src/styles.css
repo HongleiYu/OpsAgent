@@ -456,6 +456,112 @@ button:focus-visible, a:focus-visible, summary:focus-visible, select:focus-visib
   line-height: 1.45;
 }
 
+.arch-callout {
+  margin: 12px 0 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--green);
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.arch-callout p {
+  margin: 0;
+  max-width: 82ch;
+  font-size: 16.5px;
+  line-height: 1.55;
+}
+
+.arch-callout .seam {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.arch-figure {
+  margin: 8px 0 0;
+  padding: 8px 8px 10px;
+  background: #fffdf9;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow-x: auto;
+}
+
+.arch-diagram {
+  width: 100%;
+  min-width: 880px;
+  height: auto;
+  display: block;
+}
+
+.arch-diagram .frame { fill: #f7f1e6; stroke: #d3c6b2; stroke-width: 1.5; }
+.arch-diagram .frame-overlay { fill: #f6f1e6; }
+.arch-diagram .frame-runner { fill: #f3f8f5; stroke: #b7d0c6; }
+.arch-diagram .frame-money { fill: #fbf6ea; stroke: #e0c48a; }
+.arch-diagram .frame-eval { fill: #f7f1e6; }
+.arch-diagram .node { stroke-width: 1.5; }
+.arch-diagram .tone-plain { fill: #fffdf9; stroke: #0e5c45; }
+.arch-diagram .tone-strong { fill: #0e5c45; stroke: #084536; }
+.arch-diagram .tone-soft { fill: #e7f3ec; stroke: #7aa392; }
+.arch-diagram .tone-warn { fill: #f8efd8; stroke: #8a5a12; }
+.arch-diagram .tone-stop { fill: #f8e8e6; stroke: #8d2f39; }
+.arch-diagram .edge { fill: none; stroke: #0e5c45; stroke-width: 1.6; }
+.arch-diagram .label,
+.arch-diagram .frame-title,
+.arch-diagram .edge-label {
+  font-family: var(--sans);
+}
+.arch-diagram .label { font-size: 13px; fill: #1c2420; }
+.arch-diagram .frame-title { font-size: 12px; font-weight: 700; fill: #084536; }
+.arch-diagram .on-strong { fill: #f4faf7; }
+.arch-diagram .edge-label { font-size: 11px; font-weight: 700; fill: #3d4a43; }
+
+.arch-figure figcaption {
+  margin: 8px 8px 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.highlight-card:last-child { grid-column: 1 / -1; }
+
+.highlight-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.highlight-index {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--green);
+  color: #f4faf7;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.architecture .highlight-card h3 {
+  margin: 1px 0 4px;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+
+.architecture .highlight-card p { margin: 0; max-width: none; }
+
 .panel-bar {
   display: flex;
   flex-wrap: wrap;
@@ -770,7 +876,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, select:focus-visib
 }
 
 @media (max-width: 900px) {
-  .columns, .layer-row, .eval-row dl, .node-list li, .dialog-grid { grid-template-columns: 1fr; }
+  .columns, .layer-row, .eval-row dl, .node-list li, .dialog-grid, .highlight-grid { grid-template-columns: 1fr; }
   .case-list { display: none; }
   .case-select { display: block; margin: 8px 0 12px; }
   .case-select select {
