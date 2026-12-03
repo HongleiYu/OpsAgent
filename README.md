@@ -16,12 +16,12 @@ The public site has three sections: **Demo**, **Architecture**, and **Evaluation
 
 ### Two-minute path
 
-Demo opens on **My tasks** for **李敏 · Frontline agent** (中文：**一线客服**). Filter by status, then open a task. The dialog keeps the customer on the left and Ops Bot or the named operator on the right. The processing panel shows the bound parameters and the event stream. **Decline confirmation** stops a refund. **Export audit JSON** downloads the synthetic run.
+Demo opens on **My tasks** for **Li Min · Frontline agent** (中文：**李敏 · 一线客服**). Filter by status, then open a task. The dialog keeps the customer on the left and Ops Bot or the named operator on the right. The processing panel shows the bound parameters and the event stream. **Decline confirmation** stops a refund. **Export audit JSON** downloads the synthetic run.
 
 1. **A10241 · €24.** Inside the €30 auto-execute band. Ops Bot completes it. Outcome: completed automatically.
 2. **A10315 · €42.** Above €30 and within the €50 confirmation band. Confirm the bound plan. You cannot edit the amount, reason, or idempotency key. Outcome: completed after confirmation.
-3. **A10288 · €128.** Over €50, so it is escalated. 李敏 cannot act. Switch the login to **王磊 · Team lead** (中文：**组长**) and choose **Execute refund** (not Confirm). The lead operate limit is €500. Outcome: completed by operator.
-4. **A10402.** Already refunded. Ops Bot recommends rejection and does not close the ticket. 李敏 rejects it. Outcome: rejected.
+3. **A10288 · €128.** Over €50, so it is escalated. Li Min cannot act. Switch the login to **Wang Lei · Team lead** (中文：**王磊 · 组长**) and choose **Execute refund** (not Confirm). The lead operate limit is €500. Outcome: completed by operator.
+4. **A10402.** Already refunded. Ops Bot recommends rejection and does not close the ticket. Li Min rejects it. Outcome: rejected.
 5. **A10770.** One charge, so Ops Bot asks the customer. Use the supplement shortcut. The bot then auto-completes. No operator confirmation.
 
 Older fixtures such as **A10555** stay in the test suite. They are not primary tasks on the workbench.

@@ -1,4 +1,5 @@
 import type { BusinessConfig } from '../core/types';
+import { demoActors } from './people';
 
 /**
  * Second fictional business. It reuses the order_exceptions pack with tighter
@@ -29,8 +30,5 @@ export const harborGoods: BusinessConfig = {
       tools: '*',
     },
   ],
-  actors: [
-    { id: 'emp.li.min', displayName: '李敏', roleId: 'agent' },
-    { id: 'emp.wang.lei', displayName: '王磊', roleId: 'lead' },
-  ],
+  actors: [...demoActors],
 };

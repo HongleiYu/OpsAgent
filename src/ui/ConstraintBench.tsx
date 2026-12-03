@@ -7,6 +7,7 @@ import { PLATFORM_DEFAULTS, previewBusinessEdit } from '../core/platform';
 import { createRegistry } from '../core/registry';
 import { runCase } from '../core/runCase';
 import { projectRunStream } from '../core/stream';
+import type { LocaleId } from '../locales';
 import type { BusinessConfig, FaultKind, PlanProposal, RunResult } from '../core/types';
 import { orderExceptions } from '../scenarios/orderExceptions/pack';
 import { AS_OF } from '../scenarios/orderExceptions/constants';
@@ -15,6 +16,7 @@ import { buildWorld, withFault, type CaseWorld } from '../scenarios/orderExcepti
 import { requestPlan } from './llmClient';
 import { readPlannerMode } from './plannerMode';
 import { useI18n } from './i18n';
+import { localizePersonNames, localizeVisible } from './personNames';
 
 type BenchCase = 'auto' | 'confirm' | 'lead';
 type FaultChoice = 'none' | FaultKind;
@@ -47,7 +49,7 @@ function sourceWorld(id: BenchCase): { roleId: 'agent' | 'lead'; world: CaseWorl
 }
 
 export function ConstraintBench() {
-  const { m } = useI18n();
+  const { locale, m } = useI18n();
   const mode = readPlannerMode();
   const [businessId, setBusinessId] = useState(demoMarketplace.id);
   const [benchCase, setBenchCase] = useState<BenchCase>('confirm');
@@ -184,7 +186,7 @@ export function ConstraintBench() {
       ) : null}
       {plan ? (
         <p data-testid="llm-plan">
-          {m.lab.plan}: {plan.intent}. {m.lab.planIgnored}
+          {m.lab.plan}: {localizePersonNames(plan.intent, locale)}. {m.lab.planIgnored}
         </p>
       ) : null}
       {!result && !failure ? <p>{m.lab.noRun}</p> : null}
@@ -227,7 +229,7 @@ export function ConstraintBench() {
       <ol className="event-stream" data-testid="constraint-stream">
         {stream.map((item) => (
           <li key={item.id} data-kind={item.kind}>
-            <strong>{m.stream[item.kind]}</strong> {item.summary}
+            <strong>{m.stream[item.kind]}</strong> {localizePersonNames(item.summary, locale)}
           </li>
         ))}
       </ol>
@@ -237,7 +239,7 @@ export function ConstraintBench() {
         </p>
       ) : null}
       {result ? (
-        <button type="button" data-testid="export-constraint-audit" onClick={() => downloadAudit(result)}>
+        <button type="button" data-testid="export-constraint-audit" onClick={() => downloadAudit(result, locale)}>
           {m.lab.export}
         </button>
       ) : null}
@@ -245,16 +247,19 @@ export function ConstraintBench() {
   );
 }
 
-function downloadAudit(run: RunResult) {
-  const body = {
-    synthetic: true,
-    runId: run.pinned?.run.runId ?? run.sessionId,
-    pinned: run.pinned ?? null,
-    decision: run.decision,
-    audit: run.audit,
-    calls: run.calls,
-    plan: run.plan ?? null,
-  };
+function downloadAudit(run: RunResult, locale: LocaleId) {
+  const body = localizeVisible(
+    {
+      synthetic: true,
+      runId: run.pinned?.run.runId ?? run.sessionId,
+      pinned: run.pinned ?? null,
+      decision: run.decision,
+      audit: run.audit,
+      calls: run.calls,
+      plan: run.plan ?? null,
+    },
+    locale,
+  );
   const blob = new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

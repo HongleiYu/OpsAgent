@@ -1,18 +1,44 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { demoMarketplace } from '../src/config/demoMarketplace';
+import { harborGoods } from '../src/config/harborGoods';
+import { frozenClock } from '../src/core/clock';
+import { autoApprove } from '../src/core/confirmation';
+import { runCase } from '../src/core/runCase';
+import { DEMO_SCENARIO_ID, demoRegistry, HARBOR_BUSINESS_ID } from '../src/demo/catalog';
 import { en } from '../src/locales/en';
 import { LOCALE_STORAGE_KEY, messagesFor, readStoredLocale } from '../src/locales';
 import { zhCN } from '../src/locales/zh-CN';
 import { demoCases } from '../src/scenarios/orderExceptions/cases';
 import { orderExceptions } from '../src/scenarios/orderExceptions/pack';
 import { orderExceptionKnowledge } from '../src/scenarios/orderExceptions/knowledge';
+import { AS_OF } from '../src/scenarios/orderExceptions/constants';
 import { App } from '../src/ui/App';
 import { formatDateTime, formatMoney } from '../src/ui/format';
 import { I18nProvider } from '../src/ui/i18n';
+import { localizePersonNames, localizeVisible } from '../src/ui/personNames';
 import { parseHash } from '../src/ui/router';
 import { Workbench } from '../src/ui/Workbench';
 import { initialWorkbench, presentTask, reduceWorkbench, visibleTasks } from '../src/ui/workbench';
+
+const HAN = /[\u4e00-\u9fff]/;
+
+function assertNoHan(text: string, label: string) {
+  expect(text, label).not.toMatch(HAN);
+}
+
+/** Policy clauses keep a Chinese translation bag. Person names are not stored there. */
+function withoutTranslationBags(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => withoutTranslationBags(item));
+  if (!value || typeof value !== 'object') return value;
+  const next: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'locales') continue;
+    next[key] = withoutTranslationBags(child);
+  }
+  return next;
+}
 
 function leaves(value: unknown, prefix = ''): Map<string, string> {
   const out = new Map<string, string>();
@@ -141,8 +167,10 @@ describe('localization', () => {
     const english = renderToStaticMarkup(createElement(App, { initialLocale: 'en', initialPage: 'demo' }));
     expect(english).toContain('My tasks');
     expect(english).toContain('data-testid="login-agent"');
-    expect(english).toContain('李敏 · Frontline agent');
-    expect(english).toContain('王磊 · Team lead');
+    expect(english).toContain('Li Min · Frontline agent');
+    expect(english).toContain('Wang Lei · Team lead');
+    expect(english).toContain('中文');
+    expect(english.replaceAll('中文', '')).not.toMatch(HAN);
     expect(english).toContain('data-testid="task-A10241"');
     expect(english).toContain('data-testid="task-A10315"');
     expect(english).toContain('data-testid="task-A10288"');
@@ -241,8 +269,106 @@ describe('localization', () => {
     expect(zhArticle).toContain('评测实验室');
     expect(evaluationZh).toContain('李敏 · 一线客服');
     expect(evaluationZh).toContain('王磊 · 组长');
+    expect(enArticle).toContain('Li Min');
+    expect(enArticle).toContain('Wang Lei');
     expect(enArticle).toContain('Frontline agent');
     expect(enArticle).toContain('Team lead');
+    expect(enArticle).not.toMatch(HAN);
+    expect(chinese).not.toContain('Li Min');
+    expect(chinese).not.toContain('Wang Lei');
+  });
+
+  it('keeps Han out of English UI copy except the Chinese language name', () => {
+    for (const [path, text] of leaves(en)) {
+      if (path === 'lang.zh') {
+        expect(text).toBe('中文');
+        continue;
+      }
+      assertNoHan(text, path);
+    }
+    const names = [
+      ['emp.li.min', 'Li Min', '李敏'],
+      ['emp.wang.lei', 'Wang Lei', '王磊'],
+    ];
+    for (const business of [demoMarketplace, harborGoods]) {
+      assertNoHan(business.displayName, business.id);
+      assertNoHan(business.summary, `${business.id} summary`);
+      assertNoHan(business.disclaimer, `${business.id} disclaimer`);
+      for (const role of business.roles) {
+        assertNoHan(role.title, `${business.id} ${role.id} title`);
+        assertNoHan(role.description, `${business.id} ${role.id} description`);
+      }
+      expect(business.actors.map((actor) => [actor.id, actor.locales?.displayName.en, actor.locales?.displayName['zh-CN']])).toEqual(names);
+      for (const actor of business.actors) assertNoHan(actor.locales?.displayName.en ?? '', actor.id);
+    }
+    for (const item of demoCases) {
+      assertNoHan(item.title, item.id);
+      assertNoHan(item.blurb, item.id);
+      assertNoHan(item.employeeMessage, item.id);
+      assertNoHan(item.locales.title.en, `${item.id} title`);
+      assertNoHan(item.locales.blurb.en, `${item.id} blurb`);
+      assertNoHan(item.locales.employeeMessage.en, `${item.id} message`);
+      assertNoHan(item.locales.itemSummary.en, `${item.id} item`);
+    }
+    for (const item of orderExceptions.evalCases) {
+      assertNoHan(item.title, item.id);
+      assertNoHan(item.description, item.id);
+      assertNoHan(item.ticket.message, `${item.id} ticket`);
+      if (item.locales) {
+        assertNoHan(item.locales.title.en, `${item.id} locale title`);
+        assertNoHan(item.locales.description.en, `${item.id} locale description`);
+      }
+    }
+    for (const clause of orderExceptionKnowledge) {
+      assertNoHan(clause.title, clause.clauseId);
+      assertNoHan(clause.text, clause.clauseId);
+      if (clause.locales) {
+        assertNoHan(clause.locales.title.en, `${clause.clauseId} title`);
+        assertNoHan(clause.locales.text.en, `${clause.clauseId} text`);
+        assertNoHan(clause.locales.applies.en, `${clause.clauseId} applies`);
+      }
+    }
+    for (const page of ['demo', 'architecture', 'evaluation'] as const) {
+      const html = renderToStaticMarkup(createElement(App, { initialLocale: 'en', initialPage: page }));
+      expect(html, page).toContain('中文');
+      expect(html.replaceAll('中文', ''), page).not.toMatch(HAN);
+    }
+  });
+
+  it('projects employee names onto the active language without changing ids', async () => {
+    expect(localizePersonNames('李敏 confirmed and 王磊 executed', 'en')).toBe('Li Min confirmed and Wang Lei executed');
+    expect(localizePersonNames('Li Min confirmed and Wang Lei executed', 'zh-CN')).toBe('李敏 confirmed and 王磊 executed');
+    const source = demoCases.find((item) => item.id === 'dup-128');
+    if (!source) throw new Error('missing dup-128');
+    const lead = await runCase({
+      registry: demoRegistry,
+      businessId: HARBOR_BUSINESS_ID,
+      scenarioId: DEMO_SCENARIO_ID,
+      roleId: 'lead',
+      ticket: source.ticket,
+      world: source.world,
+      clock: frozenClock(AS_OF),
+      sessionId: 'locale_names',
+      plannerMode: 'mock',
+      confirmation: autoApprove,
+    });
+    expect(lead.actor.id).toBe('emp.wang.lei');
+    expect(lead.actor.displayName).toBe('王磊');
+    const english = localizeVisible(lead, 'en');
+    const chinese = localizeVisible(lead, 'zh-CN');
+    expect(english.actor).toEqual({ id: 'emp.wang.lei', displayName: 'Wang Lei', roleId: 'lead' });
+    expect(chinese.actor).toEqual({ id: 'emp.wang.lei', displayName: '王磊', roleId: 'lead' });
+    const visibleEnglish = JSON.stringify(withoutTranslationBags(english.audit));
+    const visibleChinese = JSON.stringify(withoutTranslationBags(chinese.audit));
+    expect(visibleEnglish).toContain('Wang Lei');
+    expect(visibleEnglish).toContain('emp.wang.lei');
+    expect(visibleEnglish).not.toContain('李敏');
+    expect(visibleEnglish).not.toContain('王磊');
+    expect(visibleEnglish).not.toMatch(HAN);
+    expect(visibleChinese).toContain('王磊');
+    expect(visibleChinese).not.toContain('Wang Lei');
+    expect(visibleChinese).not.toContain('Li Min');
+    expect(lead.actor.displayName).toBe('王磊');
   });
 });
 
