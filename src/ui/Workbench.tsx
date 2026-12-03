@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { projectStream } from '../core/stream';
+import type { LocaleId } from '../locales';
 import type { RunResult } from '../core/types';
 import type { OrderId, TaskActionId, TaskFilter, WorkbenchState } from './workbench';
 import { presentTask, visibleTasks } from './workbench';
 import { useI18n } from './i18n';
+import { localizePersonNames, localizeVisible } from './personNames';
 
 const FILTERS: TaskFilter[] = ['all', 'in_progress', 'awaiting_confirmation', 'awaiting_action', 'waiting_customer', 'completed'];
 
@@ -172,12 +174,12 @@ export function Workbench({
                   {stream.map((item) => (
                     <li key={item.id} data-kind={item.kind}>
                       <strong>{m.stream[item.kind]}</strong>
-                      <span>{item.summary}</span>
+                      <span>{localizePersonNames(item.summary, locale)}</span>
                     </li>
                   ))}
                 </ol>
                 {exportRun ? (
-                  <button type="button" className="ghost" data-testid="export-audit" onClick={() => downloadAudit(exportRun)}>
+                  <button type="button" className="ghost" data-testid="export-audit" onClick={() => downloadAudit(exportRun, locale)}>
                     {m.lab.export}
                   </button>
                 ) : null}
@@ -221,18 +223,21 @@ export function Workbench({
   );
 }
 
-function downloadAudit(run: RunResult) {
-  const body = {
-    runId: run.pinned?.run.runId ?? run.sessionId,
-    pinned: run.pinned ?? null,
-    decision: run.decision,
-    ruleId: run.ruleId ?? null,
-    plan: run.plan ?? null,
-    planError: run.planError ?? null,
-    calls: run.calls,
-    audit: run.audit,
-    synthetic: true,
-  };
+function downloadAudit(run: RunResult, locale: LocaleId) {
+  const body = localizeVisible(
+    {
+      runId: run.pinned?.run.runId ?? run.sessionId,
+      pinned: run.pinned ?? null,
+      decision: run.decision,
+      ruleId: run.ruleId ?? null,
+      plan: run.plan ?? null,
+      planError: run.planError ?? null,
+      calls: run.calls,
+      audit: run.audit,
+      synthetic: true,
+    },
+    locale,
+  );
   const blob = new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

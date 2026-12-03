@@ -42,8 +42,13 @@ export type ExceptionKind =
 
 export interface Actor {
   id: string;
+  /** Name written into engine records. The UI shows `locales.displayName` for the active language. */
   displayName: string;
   roleId: string;
+  /** Display translations. Engine records keep `displayName`. */
+  locales?: {
+    displayName: BilingualText;
+  };
 }
 
 export interface RoleConfig {

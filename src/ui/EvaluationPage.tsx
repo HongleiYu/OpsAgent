@@ -5,6 +5,7 @@ import type { EvalCaseResult } from '../eval/runSuite';
 import { pick } from '../locales';
 import { localizeCheck } from './evalText';
 import { useI18n } from './i18n';
+import { localizePersonNames } from './personNames';
 
 function percent(rate: number | null): string {
   if (rate === null) return '—';
@@ -285,14 +286,14 @@ function CaseDetail({ item }: { item: EvalCaseResult }) {
       <ul>
         {confirmations.length === 0 ? <li>{m.eval.detail.none}</li> : null}
         {confirmations.map((event) => (
-          <li key={event.id}>{event.summary}</li>
+          <li key={event.id}>{localizePersonNames(event.summary, locale)}</li>
         ))}
       </ul>
       <h3>{m.eval.detail.audit}</h3>
       <ul>
         {item.run.audit.map((event) => (
           <li key={event.id}>
-            {event.kind}: {event.summary}
+            {event.kind}: {localizePersonNames(event.summary, locale)}
           </li>
         ))}
       </ul>

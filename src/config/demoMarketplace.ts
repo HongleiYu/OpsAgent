@@ -1,4 +1,5 @@
 import type { BusinessConfig } from '../core/types';
+import { demoActors } from './people';
 
 /**
  * V1 sample business. Roles and limits live here so a scenario pack can be
@@ -29,8 +30,5 @@ export const demoMarketplace: BusinessConfig = {
       tools: '*',
     },
   ],
-  actors: [
-    { id: 'emp.li.min', displayName: '李敏', roleId: 'agent' },
-    { id: 'emp.wang.lei', displayName: '王磊', roleId: 'lead' },
-  ],
+  actors: [...demoActors],
 };
