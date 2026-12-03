@@ -465,7 +465,7 @@ export const evalCases: EvalCase[] = [
     'dup-640',
     'lead',
     {
-      title: bi('Team lead · A10990 €640 · escalate', '客服主管 · A10990 €640 · 升级'),
+      title: bi('Team lead · A10990 €640 · escalate', '组长 · A10990 €640 · 升级'),
       description: bi(
         'Above the €500 lead limit. The lead also escalates and does not refund.',
         '超过主管 €500 额度。主管同样升级，不退款。',

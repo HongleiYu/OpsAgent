@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { en } from '../src/locales/en';
 import { LOCALE_STORAGE_KEY, messagesFor, readStoredLocale } from '../src/locales';
 import { zhCN } from '../src/locales/zh-CN';
-import { demoCases, evalCases } from '../src/scenarios/orderExceptions/cases';
+import { demoCases } from '../src/scenarios/orderExceptions/cases';
+import { orderExceptions } from '../src/scenarios/orderExceptions/pack';
 import { orderExceptionKnowledge } from '../src/scenarios/orderExceptions/knowledge';
 import { App } from '../src/ui/App';
 import { formatDateTime, formatMoney } from '../src/ui/format';
@@ -99,7 +100,7 @@ describe('localization', () => {
       expect(clause.locales?.text['zh-CN']).toMatch(/[\u4e00-\u9fff]/);
       expect(clause.locales?.applies['zh-CN']).toMatch(/[\u4e00-\u9fff]/);
     }
-    for (const item of evalCases) {
+    for (const item of orderExceptions.evalCases) {
       expect(item.locales?.title.en).toBe(item.title);
       expect(item.locales?.description['zh-CN']).toMatch(/[\u4e00-\u9fff]/);
     }
@@ -140,8 +141,8 @@ describe('localization', () => {
     const english = renderToStaticMarkup(createElement(App, { initialLocale: 'en', initialPage: 'demo' }));
     expect(english).toContain('My tasks');
     expect(english).toContain('data-testid="login-agent"');
-    expect(english).toContain('李敏 · Frontline');
-    expect(english).toContain('王磊 · Lead');
+    expect(english).toContain('李敏 · Frontline agent');
+    expect(english).toContain('王磊 · Team lead');
     expect(english).toContain('data-testid="task-A10241"');
     expect(english).toContain('data-testid="task-A10315"');
     expect(english).toContain('data-testid="task-A10288"');
@@ -230,12 +231,18 @@ describe('localization', () => {
     expect(enArticle).not.toContain('<pre');
     const evaluation = renderToStaticMarkup(createElement(App, { initialLocale: 'en', initialPage: 'evaluation' }));
     const article = evaluation.slice(evaluation.indexOf('data-testid="page-evaluation"'), evaluation.indexOf('site-footer'));
-    expect(article).toContain('A10315');
-    expect(article).toContain('Dataset splits');
-    expect(article).not.toContain('A10241');
-    expect(article).not.toContain('A10288');
-    expect(article).not.toContain('A10402');
-    expect(article).not.toContain('A10770');
+    expect(article).toContain('Evaluation Lab');
+    expect(article).toContain('Offline synthetic evaluation, not live performance.');
+    expect(article).toContain('data-testid="run-evaluation"');
+    expect(article).toContain('not established yet');
+    expect(article).not.toContain('Holdout');
+    const evaluationZh = renderToStaticMarkup(createElement(App, { initialLocale: 'zh-CN', initialPage: 'evaluation' }));
+    const zhArticle = evaluationZh.slice(evaluationZh.indexOf('data-testid="page-evaluation"'), evaluationZh.indexOf('site-footer'));
+    expect(zhArticle).toContain('评测实验室');
+    expect(evaluationZh).toContain('李敏 · 一线客服');
+    expect(evaluationZh).toContain('王磊 · 组长');
+    expect(enArticle).toContain('Frontline agent');
+    expect(enArticle).toContain('Team lead');
   });
 });
 

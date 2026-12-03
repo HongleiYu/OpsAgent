@@ -45,9 +45,10 @@ describe('order exception evals', () => {
 });
 
 describe('registry', () => {
-  it('ships one business and one scenario and can load another without a core change', async () => {
-    expect(demoRegistry.businesses.map((business) => business.id)).toEqual(['demo.marketplace']);
+  it('ships two businesses on one scenario pack and can load another without a core change', async () => {
+    expect(demoRegistry.businesses.map((business) => business.id)).toEqual(['demo.marketplace', 'demo.harbor']);
     expect(demoRegistry.listScenarios(DEMO_BUSINESS_ID).map((scenario) => scenario.id)).toEqual(['order_exceptions']);
+    expect(demoRegistry.listScenarios('demo.harbor').map((scenario) => scenario.id)).toEqual(['order_exceptions']);
     expect(demoRegistry.role(DEMO_BUSINESS_ID, 'agent').limits.refund_auto_execute_eur).toBe(30);
     expect(demoRegistry.role(DEMO_BUSINESS_ID, 'agent').limits.refund_confirm_eur).toBe(50);
     expect(demoRegistry.role(DEMO_BUSINESS_ID, 'agent').limits.refund_limit_eur).toBe(50);
@@ -139,11 +140,13 @@ describe('public demo boundaries', () => {
       endpoint: 'https://example.invalid/v1',
       apiKey: 'super-secret-value',
     });
-    await expect(planner.next({} as PlannerView)).rejects.toThrow(/not enabled in V1/);
+    await expect(planner.next({} as PlannerView)).rejects.toThrow(/no model client/);
     try {
       await planner.next({} as PlannerView);
     } catch (error) {
-      expect(error instanceof Error ? error.message : '').not.toContain('super-secret-value');
+      const message = error instanceof Error ? error.message : '';
+      expect(message).not.toContain('super-secret-value');
+      expect(message).toContain('not completed with the mock planner');
     }
   });
 

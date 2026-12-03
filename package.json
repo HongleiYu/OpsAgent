@@ -6,9 +6,11 @@
   "description": "Employee-facing operations assistant demo. Mock marketplace order exceptions. No live payments.",
   "scripts": {
     "dev": "vite",
+    "dev:llm": "node server/dev-llm.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "eval": "vitest run tests/eval.cli.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

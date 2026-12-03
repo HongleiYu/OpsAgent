@@ -58,6 +58,9 @@ describe('layered config', () => {
       roleId: 'agent',
       caseId: 'dup-36',
       orderId: 'A10241',
+      runId: 'run_ses_pin',
+      plannerMode: 'mock',
+      caseVersion: '2026.12.01',
     });
   });
 });

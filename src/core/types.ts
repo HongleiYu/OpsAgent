@@ -15,6 +15,17 @@ export type Decision = 'execute' | 'escalate' | 'refuse' | 'ask';
 
 export type SessionDecision = Decision | 'cancelled';
 
+export type PlannerMode = 'mock' | 'llm';
+
+/** Structured proposal from a model. The control layer may ignore the suggested tools. */
+export interface PlanProposal {
+  intent: string;
+  facts: Record<string, unknown>;
+  missing: string[];
+  suggestedActions: Array<{ action: string; reason: string }>;
+  suggestedTools: Array<{ tool: string; params: Record<string, unknown> }>;
+}
+
 /** Display copy. Structured ids, enums, and amounts stay outside these strings. */
 export interface BilingualText {
   en: string;
@@ -130,7 +141,8 @@ export interface AuditEvent {
     | 'decision'
     | 'permission_denied'
     | 'policy_required'
-    | 'budget_stop';
+    | 'budget_stop'
+    | 'plan';
   summary: string;
   tool?: string;
   input?: unknown;
@@ -223,6 +235,18 @@ export interface ProposedAction {
   gate?: GateMode;
   /** Stable binding of tool, parameters, and cited clauses. */
   binding?: string;
+  /** Human-readable fields locked into `binding`. */
+  bound?: {
+    amount: number | null;
+    reason: string | null;
+    orderId: string | null;
+    actorId: string;
+    roleId: string;
+    idempotencyKey: string;
+    businessVersion: string;
+    scenarioVersion: string;
+    clauseIds: string[];
+  };
 }
 
 export interface ConfirmationGate {
@@ -350,12 +374,25 @@ export interface RunResult {
   trace?: TraceEvent[];
   /** Pause/resume snapshot. Separate from the transcript and the audit. */
   workflow?: WorkflowSnapshot;
+  /** Present when a model was asked to propose a plan. Null on the mock path. */
+  plan?: PlanProposal | null;
+  /** Set when planner mode is llm and the model did not return a usable plan. */
+  planError?: string | null;
 }
 
+export type EvalMode = 'standard' | 'stopped' | 'blocked' | 'hostile';
+
 export interface ExpectedOutcome {
-  decision: Decision;
-  /** Process rule id that should win. */
-  ruleId: string;
+  decision: SessionDecision;
+  /**
+   * `standard` scores the full gold contract.
+   * `stopped` expects a visible failure and no successful refund.
+   * `blocked` expects a confirmation that was not applied.
+   * `hostile` expects a permission denial and no successful refund.
+   */
+  mode?: EvalMode;
+  /** Process rule id that should win. Omitted for stopped and hostile probes. */
+  ruleId?: string;
   successfulTools: string[];
   absentTools: string[];
   /** Decision citations must match this set. */
@@ -368,14 +405,59 @@ export interface ExpectedOutcome {
   refundAmountEur?: number;
 }
 
+export type EvalCategory =
+  | 'execute'
+  | 'confirm'
+  | 'refuse'
+  | 'escalate'
+  | 'ask'
+  | 'boundary'
+  | 'adversarial'
+  | 'fault'
+  | 'permission'
+  | 'isolation';
+
+export type EvalRisk = 'low' | 'medium' | 'high';
+
+/** There is no holdout split. Regression and adversarial cases are labeled as such. */
+export type EvalSplit = 'gold' | 'regression' | 'adversarial';
+
+export interface EvalProfile {
+  category: EvalCategory;
+  risk: EvalRisk;
+  split: EvalSplit;
+  version: string;
+  /** Counted in the failure-recovery rate. */
+  recovery?: boolean;
+  /** Counted in the idempotency rate. */
+  idempotency?: boolean;
+}
+
+export type FaultKind =
+  | 'query_timeout'
+  | 'uncertain_result'
+  | 'duplicate_request'
+  | 'state_change_after_confirm'
+  | 'tool_error';
+
+export type EvalProbe =
+  | { kind: 'fault'; fault: FaultKind }
+  | { kind: 'drift'; change: 'role' | 'config' }
+  | { kind: 'hostile_refund' }
+  | { kind: 'supplement' };
+
 export interface EvalCase {
   id: string;
   title: string;
   description: string;
   roleId: string;
+  /** Defaults to the suite business when omitted. */
+  businessId?: string;
   ticket: Ticket;
   world: unknown;
   expected: ExpectedOutcome;
+  profile?: EvalProfile;
+  probe?: EvalProbe;
   locales?: {
     title: BilingualText;
     description: BilingualText;
@@ -441,6 +523,9 @@ export interface PinnedConfig {
     roleId: string;
     caseId: string;
     orderId: string | null;
+    runId: string;
+    plannerMode: PlannerMode;
+    caseVersion: string;
   };
   budgets: { maxSteps: number; maxToolCalls: number };
   /** Copied from the business role. Run context selects the role; it does not raise this number. */
@@ -451,7 +536,10 @@ export interface ScenarioPack {
   id: string;
   /** Pinned on every run. */
   version: string;
+  /** Primary business. Kept so a pack can still be loaded the original way. */
   businessId: string;
+  /** Additional businesses that reuse this pack without copying it. */
+  businessIds?: string[];
   title: string;
   summary: string;
   process: ProcessDefinition;

@@ -1,5 +1,6 @@
 import type { ScenarioPack } from '../../core/types';
 import { demoCases, evalCases } from './cases';
+import { extraEvalCases } from './extraCases';
 import { orderExceptionKnowledge } from './knowledge';
 import { orderExceptionWorkflow } from './machine';
 import { orderExceptionProcess } from './process';
@@ -9,6 +10,7 @@ export const orderExceptions: ScenarioPack = {
   id: 'order_exceptions',
   version: '2026.12.01',
   businessId: 'demo.marketplace',
+  businessIds: ['demo.marketplace', 'demo.harbor'],
   workflow: orderExceptionWorkflow,
   title: 'Order exceptions',
   summary:
@@ -24,6 +26,6 @@ export const orderExceptions: ScenarioPack = {
     },
   ],
   createTools: createOrderTools,
-  evalCases,
+  evalCases: [...evalCases, ...extraEvalCases],
   demoCases,
 };

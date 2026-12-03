@@ -1,9 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { DEMO_BUSINESS_ID, DEMO_SCENARIO_ID, demoRegistry } from '../demo/catalog';
-import { runEvalSuite, type EvalCaseResult } from '../eval/runSuite';
+import { rememberEvalRun, readEvalHistory, type EvalHistoryEntry } from '../eval/history';
+import { runEvaluation, type EvaluationReport } from '../eval/report';
 import { messagesFor, readStoredLocale, writeStoredLocale, type LocaleId } from '../locales';
 import { ArchitecturePage } from './ArchitecturePage';
+import { ConstraintBench } from './ConstraintBench';
 import { EvaluationPage } from './EvaluationPage';
+import { readPlannerMode } from './plannerMode';
 import { I18nProvider } from './i18n';
 import { currentHash, pageHref, parseHash, type PageId } from './router';
 import { startTaskRun } from './runTasks';
@@ -15,8 +17,10 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
   const [page, setPage] = useState<PageId>(props.initialPage ?? parseHash(currentHash()));
   const [workbench, dispatch] = useReducer(reduceWorkbench, undefined, initialWorkbench);
   const [evalStatus, setEvalStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
-  const [evalResults, setEvalResults] = useState<EvalCaseResult[]>([]);
+  const [evalReport, setEvalReport] = useState<EvaluationReport | null>(null);
+  const [evalHistory, setEvalHistory] = useState<EvalHistoryEntry[]>(() => readEvalHistory());
   const [evalNonce, setEvalNonce] = useState(0);
+  const plannerMode = readPlannerMode();
   const gen = useRef<Partial<Record<OrderId, number>>>({});
   const gates = useRef<Partial<Record<OrderId, (value: 'approved' | 'rejected') => void>>>({});
   const launchRef = useRef<(orderId: OrderId, kind: 'hydrate' | 'replay' | 'supplement') => void>(() => {});
@@ -39,11 +43,24 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
     if (page !== 'evaluation') return;
     let cancelled = false;
     setEvalStatus('running');
-    void runEvalSuite(demoRegistry, DEMO_BUSINESS_ID, DEMO_SCENARIO_ID)
-      .then((results) => {
+    void runEvaluation()
+      .then((report) => {
         if (cancelled) return;
-        setEvalResults(results);
+        setEvalReport(report);
         setEvalStatus('done');
+        const passed = report.results.filter((item) => item.pass).length;
+        setEvalHistory(
+          rememberEvalRun({
+            at: report.at,
+            runId: report.runId,
+            datasetVersion: report.datasetVersion,
+            configVersion: report.businesses.map((item) => `${item.id}@${item.version}`).join(','),
+            scenarioVersion: `${report.scenario.id}@${report.scenario.version}`,
+            plannerMode: report.plannerMode,
+            passed,
+            total: report.results.length,
+          }),
+        );
       })
       .catch(() => {
         if (!cancelled) setEvalStatus('error');
@@ -97,7 +114,7 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
     if (!resolve) return;
     delete gates.current[orderId];
     dispatch({ type: 'continue', orderId });
-    resolve('approved');
+    resolve(action === 'decline' ? 'rejected' : 'approved');
   }
 
   return (
@@ -132,6 +149,9 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
             </a>
           </nav>
           <div className="nav-tools">
+            <p className="planner-pill" data-testid="planner-pill">
+              {plannerMode === 'llm' ? m.planner.llm : m.planner.mock}
+            </p>
             <div className="lang" role="group" aria-label={m.lang.label}>
               <button type="button" aria-pressed={locale === 'en'} data-testid="lang-en" onClick={() => setLocale('en')}>
                 {m.lang.en}
@@ -160,10 +180,11 @@ export function App(props: { initialLocale?: LocaleId; initialPage?: PageId }) {
               onFilter={(filter: TaskFilter) => dispatch({ type: 'setFilter', filter })}
               onAction={onAction}
             />
+            <ConstraintBench />
           </div>
           {page === 'architecture' ? <ArchitecturePage /> : null}
           {page === 'evaluation' ? (
-            <EvaluationPage status={evalStatus} results={evalResults} onRerun={() => setEvalNonce((value) => value + 1)} />
+            <EvaluationPage status={evalStatus} report={evalReport} history={evalHistory} onRerun={() => setEvalNonce((value) => value + 1)} />
           ) : null}
         </main>
         <footer className="site-footer">

@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { projectStream } from '../core/stream';
+import type { RunResult } from '../core/types';
 import type { OrderId, TaskActionId, TaskFilter, WorkbenchState } from './workbench';
 import { presentTask, visibleTasks } from './workbench';
 import { useI18n } from './i18n';
@@ -31,11 +33,14 @@ export function Workbench({
 
   const actionLabel: Record<TaskActionId, string> = {
     confirm: m.workbench.confirm,
+    decline: m.workbench.decline,
     execute: m.workbench.execute,
     reject: m.workbench.reject,
     supplement: m.workbench.supplement,
     replay: m.workbench.replay,
   };
+  const stream = open ? projectStream({ trace: open.run.trace, audit: open.run.audit.length > 0 ? open.run.audit : open.prior?.audit }) : [];
+  const exportRun = open?.run.result ?? open?.prior?.result ?? null;
 
   return (
     <section data-testid="page-demo" data-login={state.login}>
@@ -161,6 +166,21 @@ export function Workbench({
                   ))}
                 </dl>
                 <p className="rag-note">{m.workbench.logic.rag}</p>
+                <h3>{m.stream.title}</h3>
+                {stream.length === 0 ? <p className="muted">{m.stream.empty}</p> : null}
+                <ol className="event-stream" data-testid="event-stream">
+                  {stream.map((item) => (
+                    <li key={item.id} data-kind={item.kind}>
+                      <strong>{m.stream[item.kind]}</strong>
+                      <span>{item.summary}</span>
+                    </li>
+                  ))}
+                </ol>
+                {exportRun ? (
+                  <button type="button" className="ghost" data-testid="export-audit" onClick={() => downloadAudit(exportRun)}>
+                    {m.lab.export}
+                  </button>
+                ) : null}
               </aside>
             </div>
             </div>
@@ -175,7 +195,17 @@ export function Workbench({
                     type="button"
                     className={action === 'replay' ? 'ghost' : 'run-button'}
                     data-testid={
-                      action === 'confirm' ? 'confirm-plan' : action === 'execute' ? 'execute-refund' : action === 'reject' ? 'reject-case' : action === 'supplement' ? 'supplement-evidence' : 'replay-task'
+                      action === 'confirm'
+                        ? 'confirm-plan'
+                        : action === 'decline'
+                          ? 'decline-plan'
+                          : action === 'execute'
+                            ? 'execute-refund'
+                            : action === 'reject'
+                              ? 'reject-case'
+                              : action === 'supplement'
+                                ? 'supplement-evidence'
+                                : 'replay-task'
                     }
                     onClick={() => onAction(dialog.orderId, action)}
                   >
@@ -189,4 +219,25 @@ export function Workbench({
       ) : null}
     </section>
   );
+}
+
+function downloadAudit(run: RunResult) {
+  const body = {
+    runId: run.pinned?.run.runId ?? run.sessionId,
+    pinned: run.pinned ?? null,
+    decision: run.decision,
+    ruleId: run.ruleId ?? null,
+    plan: run.plan ?? null,
+    planError: run.planError ?? null,
+    calls: run.calls,
+    audit: run.audit,
+    synthetic: true,
+  };
+  const blob = new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${body.runId}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
 }

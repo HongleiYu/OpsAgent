@@ -5,8 +5,8 @@ import { resolveRunConfig } from './platform';
 import { createPolicyRetriever } from './rag';
 import type { Registry } from './registry';
 import { createNativeToolAdapter } from './runtime';
-import type { ConfirmationGate, Planner, RunEvent, RunResult, Ticket } from './types';
-import { compileProcess, runWorkflow } from './workflow';
+import type { ConfirmationGate, PlanProposal, Planner, PlannerMode, RunEvent, RunResult, Ticket } from './types';
+import { compileProcess, runWorkflow, type AfterConfirmDrift } from './workflow';
 
 export async function runCase(args: {
   registry: Registry;
@@ -20,6 +20,12 @@ export async function runCase(args: {
   sessionId?: string;
   planner?: Planner;
   onEvent?: (event: RunEvent) => void;
+  plannerMode?: PlannerMode;
+  plan?: PlanProposal | null;
+  planError?: string | null;
+  runId?: string;
+  caseVersion?: string;
+  afterConfirm?: () => AfterConfirmDrift | void;
 }): Promise<RunResult> {
   const business = args.registry.getBusiness(args.businessId);
   const scenario = args.registry.getScenario(args.businessId, args.scenarioId);
@@ -35,6 +41,9 @@ export async function runCase(args: {
     ticket: args.ticket,
     sessionId,
     workflow,
+    runId: args.runId,
+    plannerMode: args.plannerMode,
+    caseVersion: args.caseVersion,
   });
   const tools = createNativeToolAdapter(scenario.createTools(args.world));
   const confirmation = args.confirmation ?? autoApprove;
@@ -55,7 +64,7 @@ export async function runCase(args: {
       confirmation,
       clock: args.clock,
       onEvent: args.onEvent,
-    });
+    }).then((result) => ({ ...result, pinned, plan: args.plan ?? null, planError: args.planError ?? null }));
   }
 
   return runWorkflow({
@@ -74,5 +83,9 @@ export async function runCase(args: {
     clock: args.clock,
     sessionId,
     onEvent: args.onEvent,
+    plannerMode: args.plannerMode,
+    plan: args.plan,
+    planError: args.planError,
+    afterConfirm: args.afterConfirm,
   });
 }

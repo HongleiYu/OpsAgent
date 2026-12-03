@@ -907,3 +907,55 @@ button:focus-visible, a:focus-visible, summary:focus-visible, select:focus-visib
   .drawer-close { display: inline-flex; margin-top: 8px; }
   h1, .prose h1 { font-size: 28px; }
 }
+
+.planner-pill {
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.eval-meta, .metric-grid, .config-grid, .eval-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.metric-card, .config-grid article, .constraint-bench, .eval-detail {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.metric-value { margin: 4px 0; font-size: 22px; font-weight: 750; }
+
+.eval-split { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 16px; }
+
+.eval-list { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow: auto; }
+.eval-list button { width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: 8px 4px; }
+
+.event-stream { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.event-stream li { display: grid; gap: 2px; font-size: 13px; }
+.event-stream strong { font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--green-ink); }
+
+.constraint-bench { margin-top: 28px; }
+.constraint-bench input, .eval-filters select, .constraint-bench select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.pass { color: var(--green-ink); }
+.fail { color: var(--red); }
+
+@media (max-width: 900px) {
+  .eval-split { grid-template-columns: 1fr; }
+}

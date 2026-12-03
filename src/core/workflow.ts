@@ -1,4 +1,5 @@
 import { createSessionAudit } from './audit';
+import { buildConfirmationBinding, type ConfirmationBinding } from './binding';
 import type { Clock } from './clock';
 import { systemClock } from './clock';
 import { authorize } from './permissions';
@@ -14,6 +15,8 @@ import type {
   PinnedConfig,
   PlannerView,
   PolicyClause,
+  PlanProposal,
+  PlannerMode,
   PolicyRetriever,
   ProcessDefinition,
   ProposedAction,
@@ -47,7 +50,7 @@ interface Memory {
   confirmations: Record<string, 'approved' | 'rejected'>;
   ruleId?: string;
   cited: PolicyClause[];
-  approved?: { tool: string; input: Record<string, unknown>; binding: string; clauseIds: string[] };
+  approved?: ConfirmationBinding;
   terminal?: Terminal;
 }
 
@@ -79,10 +82,6 @@ export function compileProcess(process: ProcessDefinition): WorkflowDefinition {
   };
 }
 
-export function approvalBinding(tool: string, input: Record<string, unknown>, clauseIds: string[]): string {
-  return stableIdempotencyKey('approval', { tool, input, clauses: [...clauseIds].sort() });
-}
-
 function policyRefs(clauses: PolicyClause[], version: string) {
   return clauses.map((clause) => ({
     clauseId: clause.clauseId,
@@ -96,6 +95,12 @@ function policyRefs(clauses: PolicyClause[], version: string) {
  * idempotent timeout query) lives here. The graph decides the order; the rule
  * table decides eligibility.
  */
+export interface AfterConfirmDrift {
+  role?: RoleConfig;
+  businessVersion?: string;
+  scenarioVersion?: string;
+}
+
 export async function runWorkflow(options: {
   workflow: WorkflowDefinition;
   process: ProcessDefinition;
@@ -112,6 +117,10 @@ export async function runWorkflow(options: {
   clock?: Clock;
   sessionId?: string;
   onEvent?: (event: RunEvent) => void;
+  plannerMode?: PlannerMode;
+  plan?: PlanProposal | null;
+  planError?: string | null;
+  afterConfirm?: () => AfterConfirmDrift | void;
 }): Promise<RunResult> {
   const clock = options.clock ?? systemClock();
   const sessionId = options.sessionId ?? `ses_${options.ticket.caseId}_${options.role.id}`;
@@ -135,6 +144,9 @@ export async function runWorkflow(options: {
     confirmations: {},
     cited: [],
   };
+  let liveRole = options.role;
+  let liveBusinessVersion = options.pinned.business.version;
+  let liveScenarioVersion = options.scenarioVersion;
 
   let snapshot: WorkflowSnapshot = {
     workflowId: options.workflow.id,
@@ -145,7 +157,7 @@ export async function runWorkflow(options: {
 
   const view = (): PlannerView => ({
     ticket: options.ticket,
-    role: options.role,
+    role: liveRole,
     actor: options.actor,
     calls: memory.calls,
     citations: memory.citations,
@@ -179,6 +191,27 @@ export async function runWorkflow(options: {
     kind: 'config_pinned',
     summary: `Pinned platform ${options.pinned.platform.version}, business ${options.pinned.business.id}@${options.pinned.business.version}, scenario ${options.pinned.scenario.id}@${options.pinned.scenario.version}, workflow ${options.pinned.workflow.id}@${options.pinned.workflow.version}.`,
     data: { pinned: options.pinned },
+  });
+  const plannerMode = options.plannerMode ?? options.pinned.run.plannerMode;
+  publish({
+    kind: 'plan',
+    summary: options.planError
+      ? `Planner failed: ${options.planError}`
+      : options.plan
+        ? `Planner proposed: ${options.plan.intent}`
+        : plannerMode === 'llm'
+          ? 'LLM planner returned no plan.'
+          : 'Mock planner. No model request was made.',
+    data: {
+      plannerMode,
+      plan: options.plan ?? null,
+      planError: options.planError ?? null,
+      runId: options.pinned.run.runId,
+      caseVersion: options.pinned.run.caseVersion,
+    },
+    error: options.planError
+      ? { code: 'VALIDATION', message: options.planError, retryable: false }
+      : undefined,
   });
   publish({
     kind: 'session_start',
@@ -246,6 +279,8 @@ export async function runWorkflow(options: {
       pinned: options.pinned,
       trace: [...trace],
       workflow: snapshot,
+      plan: options.plan ?? null,
+      planError: options.planError ?? null,
     };
   };
 
@@ -283,7 +318,11 @@ export async function runWorkflow(options: {
       summary: record.ok ? `${record.tool} completed.` : `${record.tool} failed.`,
       tool: record.tool,
       ok: record.ok,
-      data: { phase: record.idempotencyKey.split(':')[0], idempotencyKey: record.idempotencyKey },
+      data: {
+        phase: record.idempotencyKey.split(':')[0],
+        idempotencyKey: record.idempotencyKey,
+        replayed: Boolean(record.output && typeof record.output === 'object' && (record.output as { replayed?: unknown }).replayed === true),
+      },
     });
     if (record.ok && record.output && typeof record.output === 'object' && 'summary' in record.output) {
       const summary = (record.output as { summary?: unknown }).summary;
@@ -306,6 +345,13 @@ export async function runWorkflow(options: {
       return null;
     }
     const idempotencyKey = `${phase}:${stableIdempotencyKey(tool, input)}`;
+    pushTrace({
+      node,
+      step: 'tool',
+      summary: `Request ${tool}.`,
+      tool,
+      data: { phase: 'request', idempotencyKey, input },
+    });
     const record = await options.tools.call({
       tool,
       input,
@@ -416,7 +462,20 @@ export async function runWorkflow(options: {
       }
       emit({ type: 'agent_message', text: node.purpose });
       const record = await invoke(node.tool, resolved.input, node.phase, node.id, 'not_required');
-      nodeId = record ? node.next : 'final';
+      if (!record) {
+        nodeId = 'final';
+        continue;
+      }
+      if (!record.ok) {
+        fail(
+          `${node.tool} failed: ${record.error?.message ?? 'error'}. The run stopped before a refund.`,
+          record.error?.code === 'TIMEOUT' ? 'tool_timeout' : 'tool_error',
+          'cancelled',
+        );
+        nodeId = 'final';
+        continue;
+      }
+      nodeId = node.next;
       continue;
     }
 
@@ -512,7 +571,7 @@ export async function runWorkflow(options: {
     const built = effect ? buildEffect(effect, view(), memory.cited, ruleById(ruleId)?.decision ?? '') : { skipped: false as const, missing: 'effect' };
     const input = 'input' in built ? built.input : {};
     const selection = selectRule(options.process, view());
-    const auth = authorize({ role: options.role, toolName: tool, input, knownTools, limits: options.parameterLimits });
+    const auth = authorize({ role: liveRole, toolName: tool, input, knownTools, limits: options.parameterLimits });
     const policyOk = memory.cited.length > 0;
     const ruleOk = selection.rule?.id === ruleId;
     const checks = {
@@ -530,7 +589,20 @@ export async function runWorkflow(options: {
       tool,
       input,
       citations: memory.cited,
-      data: { ok, checks, parameters: input, binding: approvalBinding(tool, input, memory.cited.map((clause) => clause.clauseId)) },
+      data: {
+        ok,
+        checks,
+        parameters: input,
+        binding: buildConfirmationBinding({
+          tool,
+          input,
+          clauseIds: memory.cited.map((clause) => clause.clauseId),
+          actorId: options.actor.id,
+          role: liveRole,
+          businessVersion: liveBusinessVersion,
+          scenarioVersion: liveScenarioVersion,
+        }).token,
+      },
     });
     pushTrace({ node, step: 'precheck', summary: ok ? `Pre-check passed for ${tool}.` : `Pre-check blocked ${tool}.`, tool, ok, data: checks });
     if (!auth.allowed) {
@@ -575,15 +647,33 @@ export async function runWorkflow(options: {
       return false;
     }
     const clauseIds = memory.cited.map((clause) => clause.clauseId);
-    const binding = approvalBinding(tool, built.input, clauseIds);
-    memory.approved = { tool, input: built.input, binding, clauseIds };
+    const bound = buildConfirmationBinding({
+      tool,
+      input: built.input,
+      clauseIds,
+      actorId: options.actor.id,
+      role: liveRole,
+      businessVersion: liveBusinessVersion,
+      scenarioVersion: liveScenarioVersion,
+    });
+    memory.approved = bound;
     if (mode === 'auto') {
       pushTrace({
         node,
         step: 'confirm',
         summary: `Auto-bound ${tool}. No human confirmation.`,
         tool,
-        data: { binding, parameters: built.input, clauseIds, gate: 'auto' },
+        data: {
+          binding: bound.token,
+          parameters: built.input,
+          clauseIds,
+          gate: 'auto',
+          amount: bound.amount,
+          reason: bound.reason,
+          orderId: bound.orderId,
+          actorId: bound.actorId,
+          idempotencyKey: bound.idempotencyKey,
+        },
       });
       return true;
     }
@@ -594,12 +684,28 @@ export async function runWorkflow(options: {
       citations: memory.cited,
       approval: { mode: 'single', chain: [...APPROVAL_CHAIN] },
       gate: mode,
-      binding,
+      binding: bound.token,
+      bound: {
+        amount: bound.amount,
+        reason: bound.reason,
+        orderId: bound.orderId,
+        actorId: bound.actorId,
+        roleId: bound.roleId,
+        idempotencyKey: bound.idempotencyKey,
+        businessVersion: bound.businessVersion,
+        scenarioVersion: bound.scenarioVersion,
+        clauseIds: bound.clauseIds,
+      },
     };
     setSnapshot({
       node,
       status: 'awaiting_confirmation',
-      pendingApproval: memory.approved,
+      pendingApproval: {
+        tool: bound.tool,
+        input: bound.input,
+        binding: bound.token,
+        clauseIds: bound.clauseIds,
+      },
     });
     emit({ type: 'agent_message', text: proposal.message });
     pushTrace({
@@ -607,7 +713,16 @@ export async function runWorkflow(options: {
       step: 'confirm',
       summary: `Waiting for approval of ${tool}.`,
       tool,
-      data: { binding, parameters: built.input, clauseIds },
+      data: {
+        binding: bound.token,
+        parameters: built.input,
+        clauseIds,
+        amount: bound.amount,
+        reason: bound.reason,
+        orderId: bound.orderId,
+        actorId: bound.actorId,
+        idempotencyKey: bound.idempotencyKey,
+      },
     });
     const answer = await options.confirmation.request(proposal);
     memory.confirmations[tool] = answer;
@@ -631,8 +746,16 @@ export async function runWorkflow(options: {
         answer,
         gate: mode,
         approval: proposal.approval,
-        binding,
+        binding: bound.token,
         parameters: built.input,
+        amount: bound.amount,
+        reason: bound.reason,
+        orderId: bound.orderId,
+        actorId: bound.actorId,
+        idempotencyKey: bound.idempotencyKey,
+        roleId: bound.roleId,
+        businessVersion: bound.businessVersion,
+        scenarioVersion: bound.scenarioVersion,
         policy: policyRefs(memory.cited, options.scenarioVersion),
       },
     });
@@ -640,6 +763,10 @@ export async function runWorkflow(options: {
       fail(`Confirmation was declined for ${tool}. The action was not executed.`, ruleId);
       return false;
     }
+    const drift = options.afterConfirm?.();
+    if (drift?.role) liveRole = drift.role;
+    if (drift?.businessVersion) liveBusinessVersion = drift.businessVersion;
+    if (drift?.scenarioVersion) liveScenarioVersion = drift.scenarioVersion;
     return true;
   }
 
@@ -658,10 +785,18 @@ export async function runWorkflow(options: {
     const built = effect ? buildEffect(effect, view(), selection.cited, selection.rule?.decision ?? '') : { skipped: false as const, missing: 'effect' };
     const input = 'input' in built ? built.input : {};
     const clauseIds = selection.cited.map((clause) => clause.clauseId);
-    const currentBinding = approvalBinding(node.tool, input, clauseIds);
-    const auth = authorize({ role: options.role, toolName: node.tool, input, knownTools, limits: options.parameterLimits });
+    const current = buildConfirmationBinding({
+      tool: node.tool,
+      input,
+      clauseIds,
+      actorId: options.actor.id,
+      role: liveRole,
+      businessVersion: liveBusinessVersion,
+      scenarioVersion: liveScenarioVersion,
+    });
+    const auth = authorize({ role: liveRole, toolName: node.tool, input, knownTools, limits: options.parameterLimits });
     const ruleOk = selection.rule?.id === node.ruleId;
-    const bindingOk = memory.approved?.binding === currentBinding && memory.approved.tool === node.tool;
+    const bindingOk = memory.approved?.token === current.token && memory.approved.tool === node.tool;
     const ok = ruleOk && bindingOk && auth.allowed && selection.cited.length > 0 && 'input' in built;
     publish({
       kind: 'recheck',
@@ -671,9 +806,13 @@ export async function runWorkflow(options: {
       citations: selection.cited,
       data: {
         ok,
-        approvedBinding: memory.approved?.binding ?? null,
-        currentBinding,
+        approvedBinding: memory.approved?.token ?? null,
+        currentBinding: current.token,
         approvedParameters: memory.approved?.input ?? null,
+        approvedIdempotencyKey: memory.approved?.idempotencyKey ?? null,
+        idempotencyKey: current.idempotencyKey,
+        businessVersion: liveBusinessVersion,
+        roleId: liveRole.id,
         parameters: input,
         permission: auth.allowed,
         ruleId: selection.rule?.id ?? null,
@@ -686,7 +825,7 @@ export async function runWorkflow(options: {
       summary: ok ? `Re-check passed for ${node.tool}.` : `Re-check blocked ${node.tool}.`,
       tool: node.tool,
       ok,
-      data: { approvedBinding: memory.approved?.binding ?? null, currentBinding, ruleId: selection.rule?.id ?? null },
+      data: { approvedBinding: memory.approved?.token ?? null, currentBinding: current.token, ruleId: selection.rule?.id ?? null },
     });
     if (!ok) {
       if (!auth.allowed) {
@@ -724,8 +863,16 @@ export async function runWorkflow(options: {
       return false;
     }
     if (cleared && memory.approved && memory.approved.tool === tool) {
-      const binding = approvalBinding(tool, built.input, memory.cited.map((clause) => clause.clauseId));
-      if (binding !== memory.approved.binding) {
+      const binding = buildConfirmationBinding({
+        tool,
+        input: built.input,
+        clauseIds: memory.cited.map((clause) => clause.clauseId),
+        actorId: options.actor.id,
+        role: liveRole,
+        businessVersion: liveBusinessVersion,
+        scenarioVersion: liveScenarioVersion,
+      }).token;
+      if (binding !== memory.approved.token) {
         fail(`Approval was not applied. Facts or permissions changed after approval, so ${tool} was not called.`, ruleId);
         return false;
       }
