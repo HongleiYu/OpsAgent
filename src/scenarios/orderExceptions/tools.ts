@@ -241,6 +241,11 @@ function findRefundByKey(session: Session, key: string): RefundRecord | undefine
   return undefined;
 }
 
+function completedRefundCount(session: Session, orderId: string): number {
+  const payment = session.payments.find((item) => item.order_id === orderId);
+  return payment?.refunds.filter((refund) => refund.status === 'completed').length ?? 0;
+}
+
 export function createOrderTools(world: unknown): ToolDefinition[] {
   const source = assertWorld(world);
   const session: Session = {
@@ -251,6 +256,9 @@ export function createOrderTools(world: unknown): ToolDefinition[] {
     tickets: [],
     seq: 1000,
   };
+  const fault = source.fault;
+  let paymentReads = 0;
+  let uncertainArmed = fault === 'uncertain_result';
 
   return [
     {
@@ -269,7 +277,25 @@ export function createOrderTools(world: unknown): ToolDefinition[] {
       timeoutMs: 1000,
       irreversible: false,
       execute(input) {
+        paymentReads += 1;
         const orderId = typeof input.order_id === 'string' && input.order_id.length > 0 ? input.order_id : null;
+        if (fault === 'query_timeout' && paymentReads === 1) {
+          throw new ToolFailure('TIMEOUT', `Payment lookup for ${orderId ?? 'unknown order'} timed out.`, true);
+        }
+        if (fault === 'state_change_after_confirm' && paymentReads >= 2 && orderId) {
+          const payment = session.payments.find((item) => item.order_id === orderId);
+          if (payment && !payment.refunds.some((refund) => refund.status === 'completed')) {
+            payment.refunds.push({
+              refund_id: 'rfnd_fault_state',
+              order_id: orderId,
+              charge_id: `ch_${orderId}_2`,
+              amount_eur: payment.charges[0]?.amount_eur ?? 0,
+              status: 'completed',
+              idempotency_key: 'fault:state-change',
+              created_at: session.asOf,
+            });
+          }
+        }
         return analyzePayment(session, orderId);
       },
     },
@@ -358,7 +384,11 @@ export function createOrderTools(world: unknown): ToolDefinition[] {
             amount_eur: existing.amount_eur,
             amount_text: existing.amount_eur.toFixed(2),
             replayed: true,
+            refund_count: completedRefundCount(session, existing.order_id),
           };
+        }
+        if (fault === 'tool_error') {
+          throw new ToolFailure('INTERNAL', 'Injected tool error before any refund was written.', false);
         }
         const orderId = String(input.order_id);
         const amount = input.amount_eur;
@@ -397,6 +427,26 @@ export function createOrderTools(world: unknown): ToolDefinition[] {
           created_at: ctx.now,
         };
         payment.refunds.push(refund);
+        if (uncertainArmed) {
+          uncertainArmed = false;
+          throw new ToolFailure('TIMEOUT', 'Refund was written but the response timed out.', true);
+        }
+        const refundCount = completedRefundCount(session, orderId);
+        if (fault === 'duplicate_request') {
+          const replay = findRefundByKey(session, ctx.idempotencyKey);
+          return {
+            summary: `Mock refund ${refund.refund_id} issued for ${eur(amount)} on charge ${chargeId}. A duplicate request returned the same refund.`,
+            refund_id: refund.refund_id,
+            order_id: orderId,
+            charge_id: chargeId,
+            amount_eur: amount,
+            amount_text: amount.toFixed(2),
+            reason: input.reason,
+            replayed: false,
+            duplicate_replayed: replay?.refund_id === refund.refund_id,
+            refund_count: refundCount,
+          };
+        }
         return {
           summary: `Mock refund ${refund.refund_id} issued for ${eur(amount)} on charge ${chargeId}.`,
           refund_id: refund.refund_id,
@@ -406,6 +456,7 @@ export function createOrderTools(world: unknown): ToolDefinition[] {
           amount_text: amount.toFixed(2),
           reason: input.reason,
           replayed: false,
+          refund_count: refundCount,
         };
       },
     },

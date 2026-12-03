@@ -1,3 +1,4 @@
+import type { FaultKind } from '../../core/types';
 import { AS_OF } from './constants';
 
 export interface OrderRecord {
@@ -39,6 +40,12 @@ export interface CaseWorld {
   as_of: string;
   orders: OrderRecord[];
   payments: PaymentRecord[];
+  /** Synthetic fault for one run. Absent on the ordinary demo orders. */
+  fault?: FaultKind;
+}
+
+export function withFault(world: CaseWorld, fault: FaultKind): CaseWorld {
+  return { ...world, fault };
 }
 
 export interface WorldSpec {

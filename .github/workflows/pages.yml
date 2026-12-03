@@ -25,7 +25,9 @@ jobs:
           cache: npm
       - uses: actions/configure-pages@v5
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
+      - run: npm run eval
       - run: npm run build
         env:
           VITE_BASE: /OpsAgent/

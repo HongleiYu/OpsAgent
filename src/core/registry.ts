@@ -1,4 +1,10 @@
+import { enforcePlatformCaps } from './platform';
 import type { Actor, BusinessConfig, RoleConfig, ScenarioPack } from './types';
+
+function servesBusiness(scenario: ScenarioPack, businessId: string): boolean {
+  if (scenario.businessId === businessId) return true;
+  return scenario.businessIds?.includes(businessId) === true;
+}
 
 export interface Registry {
   businesses: BusinessConfig[];
@@ -11,6 +17,7 @@ export interface Registry {
 }
 
 export function createRegistry(businesses: BusinessConfig[], scenarios: ScenarioPack[]): Registry {
+  for (const business of businesses) enforcePlatformCaps(business);
   return {
     businesses,
     scenarios,
@@ -20,14 +27,12 @@ export function createRegistry(businesses: BusinessConfig[], scenarios: Scenario
       return found;
     },
     getScenario(businessId, scenarioId) {
-      const found = scenarios.find(
-        (scenario) => scenario.businessId === businessId && scenario.id === scenarioId,
-      );
+      const found = scenarios.find((scenario) => scenario.id === scenarioId && servesBusiness(scenario, businessId));
       if (!found) throw new Error(`Unknown scenario ${scenarioId} for ${businessId}.`);
       return found;
     },
     listScenarios(businessId) {
-      return scenarios.filter((scenario) => scenario.businessId === businessId);
+      return scenarios.filter((scenario) => servesBusiness(scenario, businessId));
     },
     role(businessId, roleId) {
       const business = this.getBusiness(businessId);

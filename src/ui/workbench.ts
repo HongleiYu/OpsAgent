@@ -1,4 +1,4 @@
-import type { AuditEvent, ProposedAction, RunResult, ToolCallRecord, WorkflowSnapshot } from '../core/types';
+import type { AuditEvent, ProposedAction, RunResult, ToolCallRecord, TraceEvent, WorkflowSnapshot } from '../core/types';
 import { fill, pick, type LocaleId, type Messages } from '../locales';
 import { demoCases } from '../scenarios/orderExceptions/cases';
 import { orderExceptionKnowledge } from '../scenarios/orderExceptions/knowledge';
@@ -10,7 +10,7 @@ export type TaskStatus = 'in_progress' | 'awaiting_confirmation' | 'awaiting_act
 export type Outcome = 'auto' | 'confirmed' | 'operated' | 'rejected';
 export type LoginId = 'agent' | 'lead';
 export type TaskFilter = 'all' | TaskStatus;
-export type TaskActionId = 'confirm' | 'execute' | 'reject' | 'supplement' | 'replay';
+export type TaskActionId = 'confirm' | 'decline' | 'execute' | 'reject' | 'supplement' | 'replay';
 
 export const ACTION_TIME = '2026-11-28T12:10:00.000Z';
 export const EXAMPLE_EVAL_ID = 'confirm-agent-42';
@@ -47,9 +47,11 @@ export interface RunSlice {
   phase: 'idle' | 'running' | 'paused' | 'done';
   tools: ToolCallRecord[];
   audit: AuditEvent[];
+  trace: TraceEvent[];
   result: RunResult | null;
   proposal: ProposedAction | null;
   workflow: WorkflowSnapshot | null;
+  planError: string | null;
 }
 
 export interface TaskState extends TaskSpec {
@@ -76,7 +78,9 @@ export type WorkbenchAction =
   | { type: 'continue'; orderId: OrderId }
   | { type: 'tool'; orderId: OrderId; record: ToolCallRecord }
   | { type: 'audit'; orderId: OrderId; event: AuditEvent }
+  | { type: 'trace'; orderId: OrderId; trace: TraceEvent }
   | { type: 'workflow'; orderId: OrderId; workflow: WorkflowSnapshot }
+  | { type: 'planError'; orderId: OrderId; message: string }
   | { type: 'proposal'; orderId: OrderId; proposal: ProposedAction }
   | { type: 'hydratePrior'; orderId: OrderId; result: RunResult }
   | { type: 'finish'; orderId: OrderId; result: RunResult; bumpTime: boolean }
@@ -84,7 +88,7 @@ export type WorkbenchAction =
   | { type: 'replay'; orderId: OrderId };
 
 export function emptyRun(phase: RunSlice['phase'] = 'idle'): RunSlice {
-  return { phase, tools: [], audit: [], result: null, proposal: null, workflow: null };
+  return { phase, tools: [], audit: [], trace: [], result: null, proposal: null, workflow: null, planError: null };
 }
 
 function seedTask(spec: TaskSpec): TaskState {
@@ -136,9 +140,11 @@ function sliceFromResult(result: RunResult): RunSlice {
     phase: 'done',
     tools: result.calls,
     audit: result.audit,
+    trace: result.trace ?? [],
     result,
     proposal: null,
     workflow: result.workflow ?? null,
+    planError: result.planError ?? null,
   };
 }
 
@@ -185,6 +191,18 @@ export function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction):
         if (task.run.phase !== 'running' && task.run.phase !== 'paused') return task;
         return { ...task, run: { ...task.run, audit: [...task.run.audit, action.event] } };
       });
+    case 'trace':
+      return patch(state, action.orderId, (task) => {
+        if (task.run.phase !== 'running' && task.run.phase !== 'paused') return task;
+        return { ...task, run: { ...task.run, trace: [...task.run.trace, action.trace] } };
+      });
+    case 'planError':
+      return patch(state, action.orderId, (task) => ({
+        ...task,
+        status: 'awaiting_action',
+        outcome: null,
+        run: { ...task.run, phase: 'done', planError: action.message },
+      }));
     case 'workflow':
       return patch(state, action.orderId, (task) => {
         if (task.run.phase !== 'running' && task.run.phase !== 'paused') return task;
@@ -204,7 +222,12 @@ export function reduceWorkbench(state: WorkbenchState, action: WorkbenchAction):
       return patch(state, action.orderId, (task) => ({ ...task, prior: sliceFromResult(action.result) }));
     case 'finish': {
       if (action.result.decision === 'cancelled') {
-        return patch(state, action.orderId, (task) => ({ ...task, run: { ...task.run, phase: 'done', result: action.result, proposal: null } }));
+        return patch(state, action.orderId, (task) => ({
+          ...task,
+          status: 'awaiting_action',
+          outcome: null,
+          run: { ...sliceFromResult(action.result), phase: 'done' },
+        }));
       }
       const projected = projectStatus(action.result);
       return patch(state, action.orderId, (task) => ({
@@ -249,7 +272,9 @@ export function visibleTasks(state: WorkbenchState): TaskState[] {
 
 export function taskActions(task: TaskState, login: LoginId): TaskActionId[] {
   const actions: TaskActionId[] = [];
-  if (task.status === 'awaiting_confirmation' && login === 'agent' && task.orderId === 'A10315') actions.push('confirm');
+  if (task.status === 'awaiting_confirmation' && login === 'agent' && task.orderId === 'A10315') {
+    actions.push('confirm', 'decline');
+  }
   if (task.status === 'awaiting_action' && login === 'lead' && task.orderId === 'A10288') actions.push('execute');
   if (task.status === 'awaiting_action' && login === 'agent' && task.orderId === 'A10402') actions.push('reject');
   if (task.status === 'waiting_customer' && login === 'agent' && task.orderId === 'A10770') actions.push('supplement');
@@ -349,6 +374,8 @@ function statusWord(status: string | null, m: Messages): string {
 }
 
 function promptFor(task: TaskState, login: LoginId, m: Messages): string {
+  if (task.run.planError) return m.planner.failed;
+  if (task.run.result?.decision === 'cancelled') return m.workbench.prompt.declined;
   if (task.orderId === 'A10288' && login === 'agent' && task.status === 'awaiting_action') return m.workbench.prompt.switch;
   if (task.status === 'in_progress') return m.workbench.prompt.working;
   if (task.status === 'awaiting_confirmation') return m.workbench.prompt.confirm;
